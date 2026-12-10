@@ -128,6 +128,11 @@ def mcp_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
 
 
 @pytest.fixture
+def no_disclosure_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
+    return build_mcp_project(tmp_path / "none", edge_rows, disclosure="none")
+
+
+@pytest.fixture
 def full_disclosure_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
     # `full` is denied by the PROFILE_DISCLOSE gate while the server ceiling forbids raw MCP
     # rows, so the project that opts into full must also widen that ceiling.
@@ -379,6 +384,38 @@ class TestMcpStdio:
         assert email["sensitivity"]
         assert email["top_categories"] == []
         assert "alice@example.com" not in json.dumps(full)
+
+    def test_no_disclosure_redacts_column_names_and_denies_get_profile(
+        self, no_disclosure_project: Path
+    ) -> None:
+        """`docs/policies.md`: `none` redacts column names themselves and blocks disclosure."""
+        c = StdioClient(no_disclosure_project)
+        try:
+            c.initialize()
+            schema = c.call(
+                "get_dataset_schema",
+                {"source_id": "demo", "dataset_id": "people.jsonl"},
+            )
+            assert schema["status"] == "completed", schema
+            names = [col["name"] for col in schema["data"]["columns"]]
+            assert names[:3] == ["col_0", "col_1", "col_2"]
+            assert all(name.startswith("col_") for name in names)
+            assert "email" not in names
+            assert "alice@example.com" not in json.dumps(schema)
+            assert any("column names may be redacted" in w for w in schema["warnings"])
+
+            # Computing a profile locally is allowed; disclosing it is not.
+            out = c.call(
+                "profile_dataset",
+                {"source_id": "demo", "dataset_id": "people.jsonl"},
+            )
+            assert out["status"] == "completed", out
+            denied = c.call("get_profile", {"profile_id": out["data"]["profile_id"]})
+            assert denied.get("error") == "POLICY_DENIED", denied
+            assert denied["detail"]["operation"] == "profile_disclose"
+            assert denied["detail"]["reason"] == "profile disclosure is none"
+        finally:
+            c.close()
 
     def test_preview_returns_only_transformed_rows(self, mcp_project: Path) -> None:
         c = StdioClient(mcp_project)
