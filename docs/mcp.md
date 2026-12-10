@@ -32,6 +32,12 @@ Unknown keys are rejected, not ignored: a typo such as
 `max_request_body_size` fails startup with `invalid configuration` rather
 than leaving you believing a limit is in force.
 
+`max_request_bytes` is enforced by the transport, before any parsing: a POST whose body
+exceeds it is answered `413 Request body too large`. The check covers a declared
+`Content-Length` and the running total of a chunked upload alike, so an oversized body never
+reaches a tool, and the bound is the configured one rather than a constant
+(`tests/unit/test_mcp_request_size.py` proves both directions).
+
 ```bash
 export QC_MCP_HTTP_TOKEN='…'
 qc mcp --transport http
