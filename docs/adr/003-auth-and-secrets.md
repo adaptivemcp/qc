@@ -35,12 +35,14 @@ SPEC §19.3 prefers an established identity layer for remote MCP;
 
 ## Amendment (2026-12-10)
 
-The decision above says "per-client rate limits"; what v1 shipped is **one server-wide
-budget** (`rate_limit_per_minute`) shared by every tool and caller. The tool-handler seam
-receives the tool name, not the HTTP principal, so there is no client id there, and the
-static-token deployment has one credential to attribute anyway. `docs/operations.md` now
-states the limit that exists, the trade (one caller can spend the budget for everyone), and
-the two honest places for per-client limits: an ASGI middleware where the authenticated
-`client_id` still exists, or the gateway in front of QC. Tracked as
-[#66](https://github.com/adaptivemcp/qc/issues/66); `tests/unit/test_mcp_rate_limit.py` pins
-the current behaviour so the wording cannot drift again without a failing test.
+The decision above says "per-client rate limits". The first v1 cut did not match it: a
+tool-level guard counted one server-wide budget, because the tool handler receives the tool
+name rather than the HTTP principal. That was corrected the same day — `RateLimitMiddleware`
+now wraps the Streamable HTTP app, running inside the SDK's authentication layer, and keys the
+budget on the verified token's `client_id`. OIDC clients therefore have separate windows.
+
+Static-token deployments still share one budget, because one credential is one principal:
+there is no second identity to key on. That is the remaining limitation, and it is removed by
+adopting OIDC mode (this ADR's decision) rather than by changing the limiter.
+`tests/unit/test_mcp_rate_limit.py` pins both cases: separate budgets for two client ids, and
+the shared bucket for the single static identity.

@@ -49,6 +49,7 @@ privacy, global-adversary re-identification, guaranteed anonymization (ADR-005).
 | 15 | HTTP transport starts without authentication | refuse unless `require_auth` and a ≥16-char token ref are set | `src/qc/mcp/server.py::StaticTokenVerifier` | `tests/security/test_security.py::test_refuses_disabled_auth` |
 | 16 | Artifacts from a newer QC are half-read, or state.db is silently downgraded | schema-version policy: same reads, older migrates, newer refuses | `src/qc/artifacts/versions.py::check_supported` | `tests/unit/test_artifact_versions.py::test_plan_from_the_future_is_refused` |
 | 17 | State directory is world-readable | files created 0600, directory 0700 where supported | `src/qc/application/jobs.py::StateStore` | `tests/security/test_state_permissions.py::test_state_database_is_private` |
+| 18 | One client exhausts the request budget for everyone | limit keyed on the verified `client_id`; 429 before the MCP layer | `src/qc/mcp/server.py::RateLimitMiddleware` | `tests/unit/test_mcp_rate_limit.py::test_two_clients_get_separate_budgets` |
 
 ## Residual risks (accepted, with the reason)
 
@@ -60,7 +61,7 @@ privacy, global-adversary re-identification, guaranteed anonymization (ADR-005).
 | HTTP bearer token is a v1 stopgap | Constant-time compare, but no rotation, audience or scopes | OIDC gateway (ADR-003) in front, which is the documented deployment |
 | MaxCompute live behaviour unverified | The bridge protocol is tested against a fake; a real driver may differ (#21) | The release gate in ADR-006 |
 | Spreadsheet connectors are mocked in the suite | Live access needs tenant credentials; the contract pins shape and read-only behaviour only | A live test tenant |
-| The HTTP rate limit is one server-wide budget, not per-client | The tool-handler seam has no client identity, and the static token has one principal, so one caller can spend the budget for everyone (SPEC 12.6) | Per-client limits where `client_id` still exists — ASGI middleware or the gateway — see #66 |
+| Static-token deployments share one rate budget | One credential is one principal, so there is no second identity to key a bucket on; OIDC mode has per-client budgets | OIDC mode (ADR-003), or limits at the gateway in front |
 
 ## Re-running this review
 

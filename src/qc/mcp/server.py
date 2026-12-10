@@ -15,7 +15,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from qc.application.runtime import Runtime
-from qc.domain.errors import AuthError, BudgetExceededError, InvalidArgumentsError
+from qc.domain.errors import AuthError, InvalidArgumentsError
 from qc.mcp.metadata import TOOLS_METADATA_EXTENSION, register_tools_metadata
 from qc.mcp.schemas import TOOL_SPECS
 from qc.mcp.service import QCService, build_dispatch, call_tool
@@ -102,14 +102,18 @@ def run_http(runtime: Runtime) -> None:
             raise AuthError("HTTP auth token must be at least 16 characters")
 
     setup_logging(level="info", json_output=True)
-    server = build_server_http(runtime, token, cfg)
+    app = build_http_app(runtime, token, cfg)
     log.info(
         "mcp http server starting",
         # `auth=` in a log line trips the redactor (it looks like a credential pair), so the
         # mode goes in its own field.
         fields={"detail": f"{cfg.host}:{cfg.port}", "verifier": mode},
     )
-    server.run(transport="streamable-http")
+    import uvicorn
+
+    # Serving the app ourselves (rather than `server.run`) is what lets the rate-limit
+    # middleware be inserted; the SDK's own runner builds its app privately.
+    uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
 
 
 def _auth_for(token: str, cfg: Any, any_http_url: Any, auth_settings: Any) -> tuple[Any, Any]:
@@ -153,9 +157,7 @@ def _auth_for(token: str, cfg: Any, any_http_url: Any, auth_settings: Any) -> tu
 
 
 def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
-    """FastMCP server with bearer auth and a server-wide rate limit wired."""
-    from collections import defaultdict
-
+    """FastMCP server with bearer auth. The rate limit wraps the ASGI app; see `build_http_app`."""
     from mcp.server.auth.settings import AuthSettings
     from pydantic import AnyHttpUrl
 
@@ -163,10 +165,6 @@ def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
 
     service = QCService(runtime, transport="mcp-http")
     dispatch = build_dispatch(service)
-
-    hits: dict[str, list[float]] = defaultdict(list)
-    window = 60.0
-    limit = float(cfg.rate_limit_per_minute)
 
     verifier, auth = _auth_for(token, cfg, AnyHttpUrl, AuthSettings)
     server = FastMCP(
@@ -179,49 +177,113 @@ def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
         max_request_body_size=cfg.max_request_bytes,
     )
 
-    rate_limited_guard = _rate_limit_guard(hits, window, limit)
     for spec in specs:
-        _register(server, spec, dispatch, guard=rate_limited_guard)
+        _register(server, spec, dispatch)
     register_tools_metadata(server)
     advertise_only_implemented(server, resources=True)
     return server
 
 
-#: One bucket, because this seam has no client identity to key a second one on.
-_RATE_LIMIT_BUCKET = "server"
+def _rate_limit_key(scope: dict[str, Any]) -> str:
+    """The bucket key for one request: the verified client id, or the anonymous bucket.
+
+    No key is invented from the raw credential: a token is not an identity, and a client
+    that rotates tokens would otherwise get a fresh budget with each one.
+    """
+    token = getattr(scope.get("user"), "access_token", None)
+    client_id = getattr(token, "client_id", None)
+    return str(client_id) if client_id else "anonymous"
 
 
-def _rate_limit_guard(
-    hits: dict[str, list[float]],
-    window: float,
-    limit: float,
-    clock: Callable[[], float] = time.monotonic,
-) -> Callable[[str], None]:
-    """Reject tool calls after ``limit`` invocations inside ``window``, server-wide.
+class RateLimitMiddleware:
+    """HTTP 429 after ``limit`` requests per authenticated client inside ``window``.
 
-    The budget is deliberately shared rather than per-client: the tool handler is handed the
-    tool name, and the SDK's request context carries the JSON-RPC request, not the HTTP
-    identity, so there is no client id at this seam. With the default static token every
-    caller presents the same credential anyway, so "per-client" would have one member.
-    SPEC 12.6 asks for per-client limits; the honest place for them is in front of the
-    server (the gateway that terminates the caller's token) or an ASGI middleware where
-    ``request.user.access_token.client_id`` still exists. Until one of those lands this is
-    one budget for the process, and `docs/operations.md` says so instead of promising more.
+    This is the per-client enforcement SPEC 12.6 asks for, and it lives here because this is
+    the first seam where a client identity exists: the tool handler only sees the tool name,
+    while the ASGI scope carries the ``AccessToken`` the verifier produced.
 
-    ``clock`` is injectable so the window can be tested without sleeping.
+    It is appended to the app's middleware list, which Starlette applies outermost-first, so
+    it runs *inside* the SDK's ``AuthenticationMiddleware`` and ``scope["user"]`` is already
+    the verified principal. Keying on ``client_id`` makes the budget per-client under OIDC,
+    and static-token deployments get one shared budget without a special case — their
+    verifier returns the same client id for every caller, because there is only one
+    credential to attribute.
+
+    ``clock`` is injectable so the window is arithmetic in tests, not a sleep.
     """
 
-    def guard(_tool: str) -> None:
-        now = clock()
-        hits[_RATE_LIMIT_BUCKET] = [t for t in hits[_RATE_LIMIT_BUCKET] if now - t < window]
-        if len(hits[_RATE_LIMIT_BUCKET]) >= limit:
-            raise BudgetExceededError(
-                "server-wide rate limit exceeded; retry after the window",
-                dimension="rate_limit",
-            )
-        hits[_RATE_LIMIT_BUCKET].append(now)
+    def __init__(
+        self,
+        app: Any,
+        *,
+        hits: dict[str, list[float]],
+        window: float,
+        limit: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.app = app
+        self._hits = hits
+        self._window = window
+        self._limit = limit
+        self._clock = clock
 
-    return guard
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        key = _rate_limit_key(scope)
+        now = self._clock()
+        recent = [t for t in self._hits[key] if now - t < self._window]
+        if len(recent) >= self._limit:
+            self._hits[key] = recent
+            await self._reject(send)
+            return
+        recent.append(now)
+        self._hits[key] = recent
+        await self.app(scope, receive, send)
+
+    async def _reject(self, send: Any) -> None:
+        # Transport-level refusal: the request never reached the MCP layer, so there is no
+        # JSON-RPC id to answer. The body names the limit and nothing about the server.
+        body = json.dumps(
+            {"error": "rate_limit_exceeded", "message": "rate limit exceeded; retry later"}
+        ).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"retry-after", str(max(1, int(self._window))).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+def build_http_app(runtime: Runtime, token: str, cfg: Any) -> Any:
+    """The Streamable HTTP ASGI app: FastMCP plus the per-client rate limit.
+
+    `streamable_http_app()` already carries the SDK's ``AuthenticationMiddleware`` in its
+    middleware list; appending puts this one *innermost*, so the authenticated client is in
+    scope when it runs. `add_middleware` would insert it outermost and it would see no
+    principal — the same mistake the tool-level guard had, in a different place.
+    """
+    from collections import defaultdict
+
+    from starlette.middleware import Middleware
+
+    app = build_server_http(runtime, token, cfg).streamable_http_app()
+    app.user_middleware.append(
+        Middleware(
+            RateLimitMiddleware,
+            hits=defaultdict(list),
+            window=60.0,
+            limit=float(cfg.rate_limit_per_minute),
+        )
+    )
+    return app
 
 
 def build_server(runtime: Runtime, *, transport: str = "mcp-stdio") -> Any:
@@ -281,7 +343,7 @@ def advertise_only_implemented(server: Any, *, resources: bool) -> None:
     inner.create_initialization_options = create_initialization_options
 
 
-def _register(server: Any, spec: Any, dispatch: dict[str, Any], guard: Any = None) -> None:
+def _register(server: Any, spec: Any, dispatch: dict[str, Any]) -> None:
     """Register one tool with a strict schema derived from its model."""
     input_model = spec.input_model
 
@@ -289,8 +351,6 @@ def _register(server: Any, spec: Any, dispatch: dict[str, Any], guard: Any = Non
         import asyncio
 
         def call() -> dict[str, Any]:
-            if guard is not None:
-                guard(spec.name)
             return call_tool(dispatch, spec.name, kwargs)
 
         return _as_mcp_result(await asyncio.to_thread(call))

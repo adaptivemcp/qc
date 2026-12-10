@@ -206,6 +206,56 @@ def test_a_rotated_key_is_fetched_when_the_kid_is_unknown(idp: StubIdp) -> None:
     assert idp.requests["/.well-known/openid-configuration"] == 1
 
 
+def test_the_rate_limit_is_per_client_under_oidc(idp: StubIdp, tmp_path: Path) -> None:
+    """Two verified identities, two budgets — through auth, the verifier and the middleware.
+
+    This is the end-to-end version of the middleware unit test: the token's `client_id`
+    claim becomes the bucket key, so Alice's second request is refused while Bob's first is
+    served. The static-token case is covered separately; there is one credential, so one
+    budget.
+    """
+    from starlette.testclient import TestClient
+
+    from qc.application.runtime import Runtime
+    from qc.mcp.server import build_http_app
+
+    cfg = McpHttpConfig(
+        enabled=True,
+        mode="oidc",
+        rate_limit_per_minute=1,
+        oidc=OidcConfig(issuer_url=idp.issuer, audience=AUDIENCE, required_scopes=["qc:mcp"]),
+    )
+    app = build_http_app(Runtime(root=tmp_path), "", cfg)
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "rate-limit-test", "version": "0"},
+        },
+    }
+    base = {"accept": "application/json, text/event-stream"}
+    alice = idp.token(client_id="alice")
+    bob = idp.token(client_id="bob")
+
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        first = client.post(
+            "/mcp", json=request, headers={**base, "authorization": f"Bearer {alice}"}
+        )
+        second = client.post(
+            "/mcp", json=request, headers={**base, "authorization": f"Bearer {alice}"}
+        )
+        third = client.post(
+            "/mcp", json=request, headers={**base, "authorization": f"Bearer {bob}"}
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert third.status_code == 200
+
+
 def test_the_mcp_http_app_accepts_a_valid_token_and_rejects_an_expired_one(
     idp: StubIdp, tmp_path: Path
 ) -> None:
