@@ -145,6 +145,53 @@ class TestJourneyProfile:
         assert artifact["budget"]["max_runtime_seconds"] == 0
         assert artifact["budget_usage"]["queries"] == 1
 
+    def test_profile_budgets_of_zero_allow_nothing(self, project: Path) -> None:
+        """`--max-queries 0` and `--max-rows 0` are "none allowed", end to end.
+
+        `docs/policies.md` gives every budget the same zero semantics, and the runtime flag
+        got its own journey in `9dcf56f`; the two that gate evidence were still unpinned.
+        They fail differently, which is worth pinning separately:
+
+        - queries: no probe may run at all, so the run aborts with exit 5 and writes no
+          profile (the documented "budget exhaustion aborts" case);
+        - rows: sampling still names the dataset but every probe is refused, so the profile
+          is written with the refusals recorded in `incomplete_checks`.
+        """
+        run_qc(project, "policy", "grant", "strict-local", "demo", "--dataset", "people.jsonl")
+        profiles = project / "profiles"
+
+        no_queries = run_qc(
+            project,
+            "profile",
+            "run",
+            "demo",
+            "people.jsonl",
+            "--max-queries",
+            "0",
+            expect=5,
+        )
+        assert "BUDGET_EXCEEDED" in no_queries.stderr
+        assert "no evidence" in no_queries.stderr
+        assert list(profiles.glob("*.profile.json")) == []
+
+        no_rows = run_qc(
+            project,
+            "profile",
+            "run",
+            "demo",
+            "people.jsonl",
+            "--max-rows",
+            "0",
+            "--json",
+        )
+        payload = json.loads(no_rows.stdout)
+        assert payload["queries_used"] == 1, payload
+        assert "sampling" in payload["incomplete_checks"]
+        assert "null_count:id" in payload["incomplete_checks"]
+        artifact = json.loads(Path(payload["path"]).read_text(encoding="utf-8"))
+        assert artifact["budget"]["max_rows"] == 0
+        assert artifact["budget"]["max_queries"] > 0  # only the flag under test is zero
+
     def test_profile_requires_policy_grant(self, project: Path) -> None:
         # deny-by-default: no grant yet
         proc = run_qc(project, "profile", "run", "demo", "people.jsonl", expect=4)
