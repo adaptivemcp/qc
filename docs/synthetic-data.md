@@ -56,12 +56,14 @@ Metrics distinguish **hard constraints** from **soft tolerances**:
 | Metric | Kind | Default tolerance |
 |---|---|---|
 | `type_validity` | hard | ≥0.95 of values type-correct |
-| `uniqueness` | hard (when profile says exact-unique) | ≥0.999 |
-| `referential_integrity` | hard | 0 violations |
+| `uniqueness` | hard, key-like columns only, when the profile says exact-unique | ≥0.99 |
 | `null_rate` drift | soft | ±0.05 |
 | numeric `range` out-of-bounds rate | soft | ≤0.10 |
 | `categorical_tvd` (total variation, rare groups folded into `__other__`) | soft | ≤0.15 |
-| `length_distance`, `format_validity` | soft/hard per type | see `DEFAULT_TOLERANCES` |
+
+There is no referential-integrity or length-distance metric: generation is per dataset, and a
+single dataset's rows cannot establish a relationship. The `type_validity` tolerance is the
+`format_validity` entry of `DEFAULT_TOLERANCES`.
 
 Report fields: `constraint_violations` (hard), `approximated_properties`
 (soft), `preserved_properties`, `strategy_fallbacks`, `warnings`,

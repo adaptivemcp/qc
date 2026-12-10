@@ -13,14 +13,15 @@ from typing import Any
 from qc.domain.enums import LogicalType, Measurement
 from qc.domain.models import ColumnProfile, FidelityMetric, ProfileArtifact
 
+#: The tolerances this module actually applies. `docs/synthetic-data.md` publishes the same
+#: table; there is no length-distance or referential-integrity metric here, so neither has a
+#: tolerance (the entries were dead).
 DEFAULT_TOLERANCES: dict[str, float] = {
     "null_rate": 0.05,
     "numeric_quantile": 0.10,
     "categorical_tvd": 0.15,
-    "length_distance": 0.15,
     "format_validity": 0.95,
     "uniqueness_rate": 0.01,
-    "referential_integrity": 0.0,
 }
 
 
@@ -67,13 +68,16 @@ def validate_generation(
     for col in artifact.columns:
         # ---- hard: type validity -------------------------------------------
         bad = sum(1 for r in rows if not _type_ok(r.get(col.name), col))
-        type_rate = 1.0 - bad / len(rows)
+        # Compare what the metric reports: a raw float rate can sit a hair above the
+        # documented boundary (0.15 vs 0.15000000000000002), so a metric would print
+        # distance == tolerance and still fail.
+        type_rate = round(1.0 - bad / len(rows), 4)
         metrics.append(
             FidelityMetric(
                 name=f"{col.name}:type_validity",
                 logical_type=col.logical_type,
                 observed=1.0,
-                generated=round(type_rate, 4),
+                generated=type_rate,
                 distance=round(1.0 - type_rate, 4),
                 tolerance=tol["format_validity"],
                 passed=type_rate >= tol["format_validity"],
@@ -86,14 +90,14 @@ def validate_generation(
         obs_null_rate = (col.falsy.null_count or 0) / obs_total if obs_total else None
         gen_null_rate = _null_rate(rows, col.name)
         if obs_null_rate is not None and gen_null_rate is not None:
-            drift = abs(obs_null_rate - gen_null_rate)
+            drift = round(abs(obs_null_rate - gen_null_rate), 4)
             metrics.append(
                 FidelityMetric(
                     name=f"{col.name}:null_rate",
                     logical_type=col.logical_type,
                     observed=round(obs_null_rate, 4),
                     generated=round(gen_null_rate, 4),
-                    distance=round(drift, 4),
+                    distance=drift,
                     tolerance=tol["null_rate"],
                     passed=drift <= tol["null_rate"],
                     hard=False,
@@ -116,12 +120,12 @@ def validate_generation(
             if keyish:
                 values = [r.get(col.name) for r in rows if r.get(col.name) is not None]
                 distinct = len(set(map(_key, values)))
-                rate = distinct / len(values) if values else 1.0
+                rate = round(distinct / len(values), 4) if values else 1.0
                 metrics.append(
                     FidelityMetric(
                         name=f"{col.name}:uniqueness",
                         observed=1.0,
-                        generated=round(rate, 4),
+                        generated=rate,
                         distance=round(1.0 - rate, 4),
                         tolerance=tol["uniqueness_rate"],
                         passed=rate >= 1.0 - tol["uniqueness_rate"],
@@ -189,14 +193,14 @@ def validate_generation(
             gen_other = 1.0 - sum(gen_shared.values())
             obs_shared["__other__"] = obs_other
             gen_shared["__other__"] = gen_other
-            tvd = _total_variation(obs_shared, gen_shared)
+            tvd = round(_total_variation(obs_shared, gen_shared), 4)
             metrics.append(
                 FidelityMetric(
                     name=f"{col.name}:categorical_tvd",
                     logical_type=col.logical_type,
                     observed=0.0,
                     generated=round(tvd, 4),
-                    distance=round(tvd, 4),
+                    distance=tvd,
                     tolerance=tol["categorical_tvd"],
                     passed=tvd <= tol["categorical_tvd"],
                     hard=False,
