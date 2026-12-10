@@ -115,6 +115,36 @@ class TestJourneyProfile:
         payload = json.loads(j.stdout)
         assert payload["profile_id"].startswith("prof_")
 
+    def test_profile_run_with_zero_runtime_budget_runs_no_probe(self, project: Path) -> None:
+        """`--max-runtime 0` means "none allowed", end to end.
+
+        `docs/policies.md` defines the semantics and `4546331` fixed the engine to honour it;
+        the flag's wiring had no test, so a regression that turned 0 into "unlimited" would
+        have shown up only as a slower profile. The run still completes from sampling
+        evidence — it is a budget, not a crash — with every aggregate probe refused
+        (`runtime_deadline`) and the artifact recording the zero budget it ran under.
+        """
+        run_qc(project, "policy", "grant", "strict-local", "demo", "--dataset", "people.jsonl")
+
+        out = run_qc(
+            project,
+            "profile",
+            "run",
+            "demo",
+            "people.jsonl",
+            "--max-runtime",
+            "0",
+            "--json",
+        )
+        payload = json.loads(out.stdout)
+
+        # The sampling read is the only query that may run.
+        assert payload["queries_used"] == 1, payload
+        assert payload["incomplete_checks"], payload
+        artifact = json.loads(Path(payload["path"]).read_text(encoding="utf-8"))
+        assert artifact["budget"]["max_runtime_seconds"] == 0
+        assert artifact["budget_usage"]["queries"] == 1
+
     def test_profile_requires_policy_grant(self, project: Path) -> None:
         # deny-by-default: no grant yet
         proc = run_qc(project, "profile", "run", "demo", "people.jsonl", expect=4)
