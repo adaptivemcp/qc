@@ -181,6 +181,49 @@ def test_an_unsigned_or_hmac_token_is_refused_even_with_a_valid_claim_set() -> N
     assert _verify(verifier, hmac) is None
 
 
+def test_a_removed_key_keeps_verifying_until_the_cache_expires() -> None:
+    """The documented revocation window, pinned.
+
+    A key the provider removed is still trusted while the JWKS document it came in is fresh —
+    that is what a cache *means* — and the window closes when `cache_seconds` elapses. If this
+    test ever fails, either the cache stopped caching or the TTL stopped applying, and
+    `operations.md` ("revocation is a TTL property") would be wrong.
+    """
+    old_private, old_jwk = _rsa_key()
+    published: list[dict[str, Any]] = [{"keys": [old_jwk]}]
+    calls: list[str] = []
+
+    def fetcher(url: str) -> dict[str, Any]:
+        calls.append(url)
+        return published[-1]
+
+    verifier = JwtTokenVerifier(
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        required_scopes=["qc:mcp"],
+        jwks_uri=JWKS_URI,
+        fetcher=fetcher,
+        cache_seconds=0.05,
+    )
+    token = _token(old_private, kid=old_jwk["kid"])
+
+    assert _verify(verifier, token) is not None
+    fetches = len(calls)
+
+    # The provider rotates the key away. The cache is still fresh, so the token keeps
+    # verifying and no fetch happens: this is the window, not a bug.
+    _, replacement = _rsa_key()
+    published.append({"keys": [replacement]})
+    assert _verify(verifier, token) is not None
+    assert len(calls) == fetches
+
+    # Once the TTL elapses the next verification refetches, the key is gone, and the same
+    # token is refused.
+    time.sleep(0.08)
+    assert _verify(verifier, token) is None
+    assert len(calls) == fetches + 1
+
+
 def test_the_jwks_is_cached_between_requests() -> None:
     private, jwk = _rsa_key()
     verifier = _verifier({"keys": [jwk]})
