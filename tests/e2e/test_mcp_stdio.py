@@ -344,6 +344,74 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_validate_synthetic_data_reports_metrics_without_source_values(
+        self, mcp_project: Path
+    ) -> None:
+        """`docs/mcp.md`: `validate_synthetic_data` returns metrics/violations, no values."""
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            prof = c.call(
+                "profile_dataset",
+                {"source_id": "demo", "dataset_id": "people.jsonl"},
+            )
+            assert prof["status"] == "completed", prof
+            profile_id = prof["data"]["profile_id"]
+            generated = c.call(
+                "generate_synthetic_data",
+                {"profile_id": profile_id, "rows": 3, "seed": 7},
+            )
+            assert generated["status"] == "completed", generated
+
+            out = c.call(
+                "validate_synthetic_data",
+                {"artifact_ref": generated["data"]["artifact_ref"], "profile_id": profile_id},
+            )
+            assert out["status"] == "completed", out
+            data = out["data"]
+            assert data["rows_validated"] == generated["data"]["rows_generated"] == 3
+            assert data["metrics"], data
+            for metric in data["metrics"]:
+                assert {"name", "passed", "hard"} <= set(metric)
+            # Violations name the metric, never a source value.
+            assert all(
+                isinstance(name, str) for name in data["hard_failures"] + data["soft_deviations"]
+            )
+            assert any("no source values" in warning for warning in out["warnings"])
+
+            blob = json.dumps(out)
+            for leaked in ("alice@example.com", "hello world", "00123"):
+                assert leaked not in blob
+        finally:
+            c.close()
+
+    def test_validate_synthetic_data_is_denied_under_no_disclosure(
+        self, no_disclosure_project: Path
+    ) -> None:
+        # The validation tool reads a local artifact, not the source, so it gates on
+        # PROFILE_DISCLOSE — the same gate as `get_profile`.
+        c = StdioClient(no_disclosure_project)
+        try:
+            c.initialize()
+            prof = c.call(
+                "profile_dataset",
+                {"source_id": "demo", "dataset_id": "people.jsonl"},
+            )
+            assert prof["status"] == "completed", prof
+            profile_id = prof["data"]["profile_id"]
+            generated = c.call("generate_synthetic_data", {"profile_id": profile_id, "rows": 2})
+            assert generated["status"] == "completed", generated
+
+            denied = c.call(
+                "validate_synthetic_data",
+                {"artifact_ref": generated["data"]["artifact_ref"], "profile_id": profile_id},
+            )
+            assert denied.get("error") == "POLICY_DENIED", denied
+            assert denied["detail"]["operation"] == "profile_disclose"
+            assert denied["detail"]["reason"] == "profile disclosure is none"
+        finally:
+            c.close()
+
     def test_job_status_and_cancel_report_a_finished_job(self, mcp_project: Path) -> None:
         """`docs/mcp.md`: poll `get_job_status`; `cancel_job` "reports it already finished"."""
         c = StdioClient(mcp_project)
