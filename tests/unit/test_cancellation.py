@@ -10,9 +10,11 @@ import pytest
 
 from qc.application.cancellation import REGISTRY, CancellationRegistry
 from qc.application.job_runner import JobRunner, run_job
+from qc.connectors.fixture import FixtureConnector
 from qc.domain.cancellation import CancellationToken
 from qc.domain.enums import JobStatus
 from qc.domain.errors import CancelledError, InvalidArgumentsError
+from qc.domain.models import EphemeralRow
 from qc.domain.predicate import parse_predicate, parse_predicates
 
 
@@ -184,6 +186,126 @@ sources:
 
         seen = asyncio.run(run())
         assert seen == 2  # stopped right after cancellation
+
+
+class TestEngineCancellationChecks:
+    """`docs/profiling.md`: cancellation is checked between sampled rows, and never swallowed."""
+
+    @pytest.fixture
+    def project(self, tmp_path: Path, edge_rows: list[dict]) -> Path:
+        root = tmp_path / "proj"
+        (root / "data").mkdir(parents=True)
+        (root / "data" / "people.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in edge_rows), encoding="utf-8"
+        )
+        (root / "policies").mkdir()
+        (root / "policies" / "strict-local.yaml").write_text(
+            """
+name: strict-local
+sources:
+  demo:
+    access: read
+    datasets: [people.jsonl]
+""",
+            encoding="utf-8",
+        )
+        (root / "qc.toml").write_text("version = 1\n", encoding="utf-8")
+        return root
+
+    def _runtime(self, project: Path):  # type: ignore[no-untyped-def]
+        from qc.application.runtime import Runtime
+        from qc.application.sources import SourceRegistry
+        from qc.domain.models import SourceConfig
+
+        rt = Runtime(root=project)
+        SourceRegistry(project / "sources.json").add(
+            SourceConfig(
+                name="demo",
+                connector="fixture",
+                connection_ref="env:QC_UNUSED",
+                options={"root": str(project / "data")},
+            )
+        )
+        return rt
+
+    def test_the_engine_checks_the_token_between_sampled_rows(self, project: Path) -> None:
+        # A connector that never raises on its own and cancels after the second row: only
+        # the engine's per-row check can stop the loop. Without it the loop consumes the
+        # whole sample and the cancellation surfaces only at the next column.
+        class UncheckedSampler(FixtureConnector):
+            def __init__(self, root: Path, token: CancellationToken, cancel_after: int) -> None:
+                super().__init__(root)
+                self.token = token
+                self.cancel_after = cancel_after
+                self.yielded = 0
+
+            async def sample_rows(self, config, request):  # type: ignore[no-untyped-def]
+                rows = self._load(self._resolve(request.dataset))
+                cols = request.columns or self._columns(rows)
+                for i, row in enumerate(rows[: request.limit]):
+                    self.yielded += 1
+                    if self.yielded == self.cancel_after:
+                        self.token.cancel("enough")
+                    yield EphemeralRow(values={c: row.get(c) for c in cols}, row_number=i + 1)
+
+        rt = self._runtime(project)
+        from qc.cli.app import _parse_dataset_ref
+        from qc.profiling.engine import Profiler, ProfileSettings
+
+        cfg = rt.source("demo")
+        token = CancellationToken()
+        connector = UncheckedSampler(project / "data", token, cancel_after=2)
+
+        async def run() -> None:
+            try:
+                profiler = Profiler(connector, rt.engine())
+                settings = ProfileSettings(sample_size=100, cancel=token)
+                with pytest.raises(CancelledError):
+                    await profiler.profile(cfg, _parse_dataset_ref(cfg, "people.jsonl"), settings)
+            finally:
+                await connector.close()
+
+        asyncio.run(run())
+        assert connector.yielded == 2  # stopped at the cancelled row, not after the sample
+
+    def test_a_connector_cancellation_is_not_swallowed_by_error_handling(
+        self, project: Path
+    ) -> None:
+        # `CancelledError` is a `QCError`, so the per-probe `except QCError` would record an
+        # `incomplete` entry and carry on. The engine re-raises it before that clause.
+        class CancellingQuery(FixtureConnector):
+            """Raises once, then behaves: if the engine swallows it, the profile completes."""
+
+            def __init__(self, root: Path) -> None:
+                super().__init__(root)
+                self.calls = 0
+
+            async def execute_profile_query(self, source, query):  # type: ignore[no-untyped-def]
+                self.calls += 1
+                # Call 1 is the row count, whose except clause does not catch QCError; call 2
+                # is the first per-column probe, inside the guarded `except QCError` block.
+                if self.calls == 2:
+                    raise CancelledError("connector noticed the cancel")
+                return await super().execute_profile_query(source, query)
+
+        rt = self._runtime(project)
+        from qc.cli.app import _parse_dataset_ref
+        from qc.profiling.engine import Profiler, ProfileSettings
+
+        cfg = rt.source("demo")
+        connector = CancellingQuery(project / "data")
+        token = CancellationToken()
+
+        async def run() -> None:
+            try:
+                profiler = Profiler(connector, rt.engine())
+                settings = ProfileSettings(sample_size=10, cancel=token)
+                with pytest.raises(CancelledError):
+                    await profiler.profile(cfg, _parse_dataset_ref(cfg, "people.jsonl"), settings)
+            finally:
+                await connector.close()
+
+        asyncio.run(run())
 
 
 class TestJobRunner:
