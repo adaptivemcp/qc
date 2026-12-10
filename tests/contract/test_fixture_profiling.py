@@ -250,3 +250,58 @@ class TestConnectorErrors:
         connector = FixtureConnector(fixture_root)
         with pytest.raises(SourceError):
             await connector.get_schema(source_config(), dataset("/etc/passwd"))
+
+
+class TestTopCategorySuppression:
+    """`docs/profiling.md`: groups below a minimum are suppressed, scaled for tiny tables."""
+
+    async def test_a_tiny_fixture_still_shows_its_categories(self, fixture_root: Path) -> None:
+        # 8 rows → effective minimum min(5, 8 // 20 = 0 → 1) = 1, so the table is not
+        # emptied by a threshold written for large tables.
+        result = await run_profile(fixture_root, "people.jsonl")
+        country = next(c for c in result.artifact.columns if c.name == "country")
+        assert country.top_categories
+        assert all(c.count >= 1 for c in country.top_categories)
+        # The scaling is visible: groups smaller than the default 5 are shown here.
+        assert any(c.count < 5 for c in country.top_categories)
+
+    async def test_a_group_below_the_minimum_is_suppressed_on_a_larger_table(
+        self, tmp_path: Path
+    ) -> None:
+        # 120 rows → min(5, 120 // 20 = 6) = 5: a 3-row group cannot identify anyone only
+        # if it is absent, so it must not appear in the artifact.
+        root = tmp_path / "big"
+        root.mkdir()
+        # A neutral column name: `city` would trip the address detector and the sensitive
+        # branch would suppress the small group regardless of the arithmetic under test.
+        rows = [{"plan": "pro"}] * 117 + [{"plan": "free"}] * 3
+        (root / "big.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        engine = PolicyEngine(
+            parse_policy(
+                """
+name: big
+sources:
+  fixtures:
+    access: read
+    datasets: [big.jsonl]
+"""
+            )
+        )
+
+        result = await run_profile(root, "big.jsonl", engine=engine)
+
+        plan = next(c for c in result.artifact.columns if c.name == "plan")
+        displays = [c.display for c in plan.top_categories]
+        assert "pro" in displays
+        assert "free" not in displays
+        assert "free" not in result.artifact.model_dump_json()
+
+    async def test_a_sensitivity_flagged_column_keeps_the_strict_minimum(
+        self, fixture_root: Path
+    ) -> None:
+        # Every email is a singleton. On this tiny table the scaled minimum is 1, but the
+        # column is sensitivity-flagged, so the strict 5 applies and nothing is shown.
+        result = await run_profile(fixture_root, "people.jsonl")
+        email = next(c for c in result.artifact.columns if c.name == "email")
+        assert email.top_categories == []
+        assert "alice@example.com" not in result.artifact.model_dump_json()
