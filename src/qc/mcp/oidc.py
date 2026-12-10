@@ -26,6 +26,7 @@ lookup plus one crypto check, and a thread hop per cached token would buy nothin
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,8 +53,8 @@ class _JwksCache:
     keys: dict[str, Any] = field(default_factory=dict)
     expires_at: float = 0.0
 
-    def fresh(self) -> bool:
-        return bool(self.keys) and time.monotonic() < self.expires_at
+    def fresh(self, now: float) -> bool:
+        return bool(self.keys) and now < self.expires_at
 
 
 class JwtTokenVerifier:
@@ -69,6 +70,7 @@ class JwtTokenVerifier:
         cache_seconds: float = 300.0,
         timeout_seconds: float = 5.0,
         fetcher: Any | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.issuer = issuer.rstrip("/")
         self.audience = audience
@@ -79,6 +81,9 @@ class JwtTokenVerifier:
         self._cache = _JwksCache()
         # Injectable for tests: `(url) -> dict`. The default uses httpx.
         self._fetch: Any = fetcher or self._fetch_json
+        # Injectable so the cache window can be tested without sleeping: a test that waits
+        # for a TTL is a test that fails under load, which is exactly how it failed once.
+        self._now = clock
 
     # ------------------------------------------------------------------ protocol
 
@@ -149,7 +154,7 @@ class JwtTokenVerifier:
         return key
 
     def _cached_key(self, kid: str | None) -> Any:
-        if not self._cache.fresh():
+        if not self._cache.fresh(self._now()):
             self._refresh()
         if kid is None:
             # A single-key JWKS is valid without `kid`; pick it rather than guessing among many.
@@ -168,7 +173,7 @@ class JwtTokenVerifier:
                 keys[kid] = _public_key(entry)
         if not keys:
             raise ValueError("JWKS document has no usable keys")
-        self._cache = _JwksCache(keys=keys, expires_at=time.monotonic() + self._cache_seconds)
+        self._cache = _JwksCache(keys=keys, expires_at=self._now() + self._cache_seconds)
         self._jwks_uri = uri
 
     def _discover_jwks_uri(self) -> str:

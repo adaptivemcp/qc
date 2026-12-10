@@ -192,6 +192,9 @@ def test_a_removed_key_keeps_verifying_until_the_cache_expires() -> None:
     old_private, old_jwk = _rsa_key()
     published: list[dict[str, Any]] = [{"keys": [old_jwk]}]
     calls: list[str] = []
+    # A fake clock, not `sleep`: the window is a property of the TTL arithmetic, and a test
+    # that waits 50 ms is a test that fails when the machine is busy — which it did.
+    now = [1000.0]
 
     def fetcher(url: str) -> dict[str, Any]:
         calls.append(url)
@@ -203,23 +206,27 @@ def test_a_removed_key_keeps_verifying_until_the_cache_expires() -> None:
         required_scopes=["qc:mcp"],
         jwks_uri=JWKS_URI,
         fetcher=fetcher,
-        cache_seconds=0.05,
+        cache_seconds=60.0,
+        clock=lambda: now[0],
     )
     token = _token(old_private, kid=old_jwk["kid"])
 
     assert _verify(verifier, token) is not None
     fetches = len(calls)
 
-    # The provider rotates the key away. The cache is still fresh, so the token keeps
-    # verifying and no fetch happens: this is the window, not a bug.
+    # The provider rotates the key away. The cache is still fresh (one second later, well
+    # inside 60), so the token keeps verifying and no fetch happens: this is the window, not
+    # a bug.
     _, replacement = _rsa_key()
     published.append({"keys": [replacement]})
+    now[0] += 1.0
     assert _verify(verifier, token) is not None
     assert len(calls) == fetches
 
     # Once the TTL elapses the next verification refetches, the key is gone, and the same
-    # token is refused.
-    time.sleep(0.08)
+    # token is refused. The boundary is explicit: exactly at `expires_at` it is no longer
+    # fresh (`now < expires_at`), so 60.0 seconds after the fetch is already outside.
+    now[0] += 60.0
     assert _verify(verifier, token) is None
     assert len(calls) == fetches + 1
 
