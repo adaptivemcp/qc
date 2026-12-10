@@ -412,6 +412,46 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_inline_generation_byte_limit_enforced(
+        self, inline_byte_cap: Callable[[int], Path]
+    ) -> None:
+        # `generate_synthetic_data` is the second disclosure path and reuses the same
+        # helper; without this it was the one enforcement callsite no test exercised.
+        def generate(project: Path) -> dict[str, Any]:
+            c = StdioClient(project)
+            try:
+                c.initialize()
+                prof = c.call(
+                    "profile_dataset",
+                    {
+                        "source_id": "demo",
+                        "dataset_id": "people.jsonl",
+                        "policy_id": "strict-local",
+                        "sample_size": 20,
+                    },
+                )
+                assert prof["status"] == "completed", prof
+                return c.call(
+                    "generate_synthetic_data",
+                    {
+                        "profile_id": prof["data"]["profile_id"],
+                        "rows": 3,
+                        "output_format": "inline",
+                        "inline_limit": 3,
+                    },
+                )
+            finally:
+                c.close()
+
+        ok = generate(inline_byte_cap(65_536))
+        assert ok["status"] == "completed", ok
+        assert ok["data"]["rows"]
+
+        refused = generate(inline_byte_cap(64))  # any real row exceeds this
+        assert refused["status"] == "error", refused
+        assert refused["error"] == "BUDGET_EXCEEDED", refused
+        assert "max_inline_mcp_bytes" in refused["message"], refused
+
     def test_inline_row_limit_enforced(self, mcp_project: Path) -> None:
         c = StdioClient(mcp_project)
         try:
