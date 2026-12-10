@@ -180,11 +180,17 @@ checked, and which budgets limited coverage (`incomplete_checks`,
 
 ## Relationships
 
-Declared constraints are trusted first. Inferred keys require sampled
-uniqueness + nullability and are marked `medium`/`low` confidence with
-`verified: false`. FK candidates need compatible types and sampled
-overlap. **Inferred relationships are hypotheses until verified**;
-correlation is not causation.
+Declared constraints are trusted first: a foreign key reported by the connector's schema is
+recorded `declared: true, verified: true` at `high` confidence, and generation may rely on it.
+Inferred relationships are hypotheses and are always `verified: false`:
+
+- **key candidates** — a column named `id`/`*_id` that is unique and non-null across the
+  sample: `medium` confidence once the sample reaches 30 rows, `low` below that;
+- **dependency hints** — two columns whose sampled value sets are identical, always `low`.
+
+There is **no inferred foreign-key discovery**: a foreign key is a claim about another
+dataset, and a sampled column cannot establish it. **Inferred relationships are hypotheses
+until verified**; correlation is not causation.
 
 ## Sampling representativeness
 

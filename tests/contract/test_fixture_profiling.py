@@ -10,9 +10,15 @@ import pytest
 from qc.artifacts.profiles import load_profile, save_profile
 from qc.config.policies import parse_policy
 from qc.connectors.fixture import FixtureConnector
-from qc.domain.enums import Budget, LogicalType, Measurement
+from qc.domain.enums import Budget, Confidence, LogicalType, Measurement
 from qc.domain.errors import BudgetExceededError, NotFoundError, PolicyDeniedError
-from qc.domain.models import SCHEMA_VERSION_PROFILE, DatasetRef, EphemeralRow, SourceConfig
+from qc.domain.models import (
+    SCHEMA_VERSION_PROFILE,
+    DatasetRef,
+    EphemeralRow,
+    ForeignKeyConstraint,
+    SourceConfig,
+)
 from qc.profiling.engine import Profiler, ProfileSettings
 from qc.security.policy import PolicyEngine
 
@@ -357,3 +363,61 @@ class TestRepresentativenessInArtifact:
         assert rep.statement.startswith("no sampling was performed")
         assert rep.coverage is None
         assert rep.total_rows == 8  # the total is known; it just was not sampled
+
+
+class TestRelationships:
+    """`docs/profiling.md`: declared constraints are trusted; inferred ones are hypotheses."""
+
+    async def test_declared_foreign_keys_are_trusted_and_inferred_ones_are_not(
+        self, fixture_root: Path
+    ) -> None:
+        class DeclaredFk(FixtureConnector):
+            async def get_schema(self, config, dataset):  # type: ignore[no-untyped-def]
+                schema = await super().get_schema(config, dataset)
+                return schema.model_copy(
+                    update={
+                        "foreign_keys": [
+                            ForeignKeyConstraint(
+                                name="fk_owner",
+                                columns=["id"],
+                                ref_namespace="public",
+                                ref_name="owners",
+                                ref_columns=["id"],
+                            )
+                        ]
+                    }
+                )
+
+        connector = DeclaredFk(fixture_root)
+        profiler = Profiler(connector, policy_for(fixture_root))
+        try:
+            result = await profiler.profile(
+                source_config(),
+                dataset("people.jsonl"),
+                ProfileSettings(sample_size=1000),
+            )
+        finally:
+            await connector.close()
+
+        declared = [
+            relationship
+            for relationship in result.artifact.relationships
+            if relationship.kind == "foreign_key"
+        ]
+        assert len(declared) == 1
+        fk = declared[0]
+        assert fk.declared is True
+        assert fk.verified is True
+        assert fk.confidence == Confidence.HIGH
+        assert fk.to_dataset == "public.owners"
+        assert fk.to_columns == ["id"]
+
+        inferred = [
+            relationship
+            for relationship in result.artifact.relationships
+            if relationship.kind != "foreign_key"
+        ]
+        assert inferred  # the fixture's `id` column is a sampled key candidate
+        assert all(
+            not relationship.declared and not relationship.verified for relationship in inferred
+        )

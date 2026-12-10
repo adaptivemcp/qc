@@ -1,29 +1,15 @@
 """Relationship discovery (SPEC 7.8).
 
-Declared constraints take priority. Inferred keys/FKs are hypotheses
-verified against sampled data: uniqueness + nullability for keys,
-type compatibility + sampled overlap for foreign keys.
+Declared constraints come from the connector's schema and are trusted. This module infers
+only what a sample can support: key candidates from uniqueness + nullability, and dependency
+hints from identical sampled value sets. It does not infer foreign keys — that is a claim
+about another dataset, which a sampled column cannot establish.
 """
 
 from __future__ import annotations
 
 from qc.domain.enums import Confidence
 from qc.domain.models import ColumnSchema, Relationship
-
-# Logical type compatibility for FK candidates
-_FK_COMPATIBLE = {
-    ("integer", "integer"),
-    ("integer", "decimal"),
-    ("decimal", "decimal"),
-    ("float", "float"),
-    ("string", "string"),
-    ("string", "identifier"),
-    ("identifier", "identifier"),
-    ("uuid", "uuid"),
-    ("date", "date"),
-    ("timestamp", "timestamp"),
-    ("timestamp_tz", "timestamp_tz"),
-}
 
 
 def discover_relationships(
