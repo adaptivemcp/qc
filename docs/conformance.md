@@ -68,9 +68,22 @@ scenarios: baselining a scenario to excuse one check stops enforcing its sibling
   an SSE stream open and buffering would turn a working server into a timeout;
 - logs no request paths (they can name datasets).
 
+## Harness version — 2026-11-07
+
+The pin moved from `0.1.11` to `0.1.16` after re-running the **same 21-entry baseline**
+against the same server behind the proxy:
+
+```
+Total: 11 passed, 21 failed      (0 unexpected, 0 stale entries)
+```
+
+Identical to the 0.1.11 run, so the bump changes the harness, not the verdict: keep the
+baseline and its reasons. A stale entry (a listed scenario that now passes) fails the run,
+which is how a fix is forced to delete its line.
+
 ## First run — 2026-11-06
 
-Through the proxy, `conformance@0.1.11 server --url http://127.0.0.1:3001/mcp`:
+Through the proxy, `conformance@0.1.16 server --url http://127.0.0.1:3001/mcp`:
 
 ```
 Running active suite (30 scenarios) against http://127.0.0.1:3001/mcp
@@ -147,7 +160,7 @@ the harness:
       - name: Conformance (advisory)
         continue-on-error: true
         run: |
-          npx -y @modelcontextprotocol/conformance@0.1.11 server \
+          npx -y @modelcontextprotocol/conformance@0.1.16 server \
             --url http://127.0.0.1:3001/mcp \
             --expected-failures tools/conformance/conformance-baseline.yml \
             --output-dir conformance-results
@@ -186,8 +199,8 @@ generated per run and never stored.
 Entry point for a local run once the proxy exists:
 
 ```bash
-npx -y @modelcontextprotocol/conformance@0.1.11 list
-npx -y @modelcontextprotocol/conformance@0.1.11 server \
+npx -y @modelcontextprotocol/conformance@0.1.16 list
+npx -y @modelcontextprotocol/conformance@0.1.16 server \
   --url http://127.0.0.1:3001/mcp \
   --expected-failures tools/conformance/conformance-baseline.yml
 ```

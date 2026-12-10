@@ -139,7 +139,7 @@ jobs:
             -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ci\",\"version\":\"0\"}}}" >/dev/null; do sleep 1; done'
       - name: Conformance
         run: |
-          npx -y @modelcontextprotocol/conformance@0.1.11 server \
+          npx -y @modelcontextprotocol/conformance@0.1.16 server \
             --url http://127.0.0.1:3001/mcp \
             --expected-failures tools/conformance/conformance-baseline.yml \
             --output-dir conformance-results

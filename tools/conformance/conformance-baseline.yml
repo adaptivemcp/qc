@@ -17,6 +17,8 @@
 #
 # Populated from a real run on 2026-11-06 through the bearer proxy
 # (`conformance@0.1.11 server --url …/mcp`): 11 passed, 21 failed, 0 unexpected.
+# Re-verified on conformance@0.1.16 (2026-11-07): identical (11/21, 0 unexpected,
+# 0 stale), so the entries and their reasons stand unchanged.
 # Every entry is a known gap with a reason; the reasons are grouped below. An entry that
 # starts passing FAILS CI as stale, so fixing one means deleting its line here.
 server:
