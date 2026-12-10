@@ -34,6 +34,19 @@ class TestBudget:
         assert u.would_exceed(Budget(max_queries=10), queries=2)
         assert not u.would_exceed(Budget(max_queries=10), queries=1)
 
+    def test_would_exceed_compares_the_byte_estimate_it_is_handed(self) -> None:
+        """The byte half of the pre-check, including the case docs/policies.md scopes.
+
+        The engine hands in a probe's *estimated* cost; a connector that publishes none hands
+        in 0, which is why a byte budget (even 0) refuses nothing there and the docs say so.
+        """
+        u = BudgetUsage()
+        assert u.would_exceed(Budget(max_bytes=100), byte_count=101)
+        assert not u.would_exceed(Budget(max_bytes=100), byte_count=100)
+        # Zero budget, zero known cost: nothing to refuse. One byte of estimate is refused.
+        assert not u.would_exceed(Budget(max_bytes=0), byte_count=0)
+        assert u.would_exceed(Budget(max_bytes=0), byte_count=1)
+
     def test_zero_is_a_real_limit(self) -> None:
         u = BudgetUsage(queries=1)
         assert u.exhausted(Budget(max_queries=0)) == "max_queries"

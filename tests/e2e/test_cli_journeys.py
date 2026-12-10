@@ -192,6 +192,21 @@ class TestJourneyProfile:
         assert artifact["budget"]["max_rows"] == 0
         assert artifact["budget"]["max_queries"] > 0  # only the flag under test is zero
 
+        # `max_bytes` is checked against a probe's *estimate*, and the fixture publishes
+        # none, so a zero byte budget refuses nothing here — docs/policies.md states that
+        # scope. Pinned by comparison with the default, so that implementing post-hoc byte
+        # enforcement has to change the docs and this test together.
+        control = json.loads(
+            run_qc(project, "profile", "run", "demo", "people.jsonl", "--json").stdout
+        )
+        no_bytes = json.loads(
+            run_qc(
+                project, "profile", "run", "demo", "people.jsonl", "--max-bytes", "0", "--json"
+            ).stdout
+        )
+        assert no_bytes["queries_used"] == control["queries_used"]
+        assert no_bytes["incomplete_checks"] == control["incomplete_checks"] == []
+
     def test_profile_requires_policy_grant(self, project: Path) -> None:
         # deny-by-default: no grant yet
         proc = run_qc(project, "profile", "run", "demo", "people.jsonl", expect=4)
