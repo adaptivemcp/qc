@@ -59,11 +59,14 @@ def inline_byte_cap(mcp_project: Path) -> Callable[[int], Path]:
     return with_cap
 
 
-@pytest.fixture
-def mcp_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
-    """A QC project with fixture source + granted policy."""
-    root = tmp_path / "proj"
-    root.mkdir()
+def build_mcp_project(
+    root: Path,
+    edge_rows: list[dict],
+    disclosure: str = "aggregate_only",
+    raw_mcp_rows: bool = False,
+) -> Path:
+    """A QC project with fixture source + granted policy, and the given disclosure level."""
+    root.mkdir(parents=True)
     data = root / "data"
     data.mkdir()
     (data / "people.jsonl").write_text(
@@ -76,7 +79,7 @@ def mcp_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
         "[budgets]\nmax_queries = 100\nmax_rows = 100000\n"
         "max_bytes = 67108864\nmax_runtime_seconds = 300\n"
         "max_inline_mcp_rows = 5\nmax_inline_mcp_bytes = 65536\n"
-        "[security]\nraw_mcp_rows = false\nsource_writes = false\n"
+        f"[security]\nraw_mcp_rows = {str(raw_mcp_rows).lower()}\nsource_writes = false\n"
         "external_model_calls = false\n",
         encoding="utf-8",
     )
@@ -95,14 +98,13 @@ def mcp_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
     )
     # policy: grant demo + people.jsonl; email synthetic
     (root / "policies").mkdir()
-    (root / "policies" / "strict-local.yaml").write_text(
-        """
+    policy = """
 name: strict-local
 version: 1
 defaults:
   source_access: deny
   raw_row_output: deny
-  profile_disclosure: aggregate_only
+  profile_disclosure: __DISCLOSURE__
 budget:
   max_rows: 1000
   max_queries: 50
@@ -115,10 +117,21 @@ sources:
       id: {action: tokenize}
       age: {action: keep}
       note: {action: redact}
-""",
-        encoding="utf-8",
-    )
+""".replace("__DISCLOSURE__", disclosure)
+    (root / "policies" / "strict-local.yaml").write_text(policy, encoding="utf-8")
     return root
+
+
+@pytest.fixture
+def mcp_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
+    return build_mcp_project(tmp_path / "proj", edge_rows)
+
+
+@pytest.fixture
+def full_disclosure_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
+    # `full` is denied by the PROFILE_DISCLOSE gate while the server ceiling forbids raw MCP
+    # rows, so the project that opts into full must also widen that ceiling.
+    return build_mcp_project(tmp_path / "full", edge_rows, disclosure="full", raw_mcp_rows=True)
 
 
 class StdioClient:
@@ -325,6 +338,47 @@ class TestMcpStdio:
                 assert "top_categories" not in col
         finally:
             c.close()
+
+    def test_profile_disclosure_strips_or_shows_category_values(
+        self, mcp_project: Path, full_disclosure_project: Path
+    ) -> None:
+        """`docs/profiling.md`: MCP output strips category values unless `full`."""
+
+        def profile_and_read(project: Path) -> dict:
+            c = StdioClient(project)
+            try:
+                c.initialize()
+                out = c.call(
+                    "profile_dataset",
+                    {"source_id": "demo", "dataset_id": "people.jsonl"},
+                )
+                assert out["status"] == "completed", out
+                prof = c.call("get_profile", {"profile_id": out["data"]["profile_id"]})
+                assert prof["status"] == "completed", prof
+                return prof["data"]
+            finally:
+                c.close()
+
+        aggregate = profile_and_read(mcp_project)
+        assert aggregate["disclosure_level"] == "aggregate_only"
+        for col in aggregate["columns"]:
+            assert "top_categories" not in col
+            assert "sensitivity" not in col
+
+        full = profile_and_read(full_disclosure_project)
+        assert full["disclosure_level"] == "full"
+        # `country` keeps its groups through local suppression on the tiny fixture (effective
+        # minimum 1), so the difference is the MCP shaping, not a different artifact.
+        country = next(col for col in full["columns"] if col["name"] == "country")
+        assert country["top_categories"]
+        assert all(set(cat) == {"value", "count"} for cat in country["top_categories"])
+        assert all(cat["value"] for cat in country["top_categories"])
+        # Sensitivity is disclosed as labels, never as values; the email column's groups were
+        # suppressed locally, so no address appears even at `full`.
+        email = next(col for col in full["columns"] if col["name"] == "email")
+        assert email["sensitivity"]
+        assert email["top_categories"] == []
+        assert "alice@example.com" not in json.dumps(full)
 
     def test_preview_returns_only_transformed_rows(self, mcp_project: Path) -> None:
         c = StdioClient(mcp_project)

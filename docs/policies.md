@@ -125,7 +125,10 @@ qc policy apply strict-local analytics.public.orders   # preview the decision
 - `aggregate_only` *(default)* — counts, types, confidences; **no**
   category values, no examples.
 - `full` — category values and sensitivity detail included, still
-  subject to minimum-group suppression.
+  subject to minimum-group suppression. The server ceiling must also
+  allow raw MCP rows (`[security] raw_mcp_rows = true`): with the
+  default `false`, the `PROFILE_DISCLOSE` check denies a full disclosure
+  rather than silently downgrading it.
 
 ## Migration and versioning
 
