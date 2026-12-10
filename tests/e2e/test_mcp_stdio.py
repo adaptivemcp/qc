@@ -344,6 +344,49 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_job_status_and_cancel_report_a_finished_job(self, mcp_project: Path) -> None:
+        """`docs/mcp.md`: poll `get_job_status`; `cancel_job` "reports it already finished"."""
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            out = c.call(
+                "profile_dataset",
+                {"source_id": "demo", "dataset_id": "people.jsonl"},
+            )
+            assert out["status"] == "completed", out
+            job_id = out["job_id"]
+            assert job_id, "every long-running tool returns its job_id"
+
+            status = c.call("get_job_status", {"job_id": job_id})
+            assert status["status"] == "completed", status
+            job = status["data"]
+            assert job["job_id"] == job_id
+            assert job["kind"] == "profile"
+            assert job["status"] == "completed"
+            assert job["progress"] == 1.0
+            assert job["created_at"] and job["updated_at"]
+            assert isinstance(job["cancellable"], bool)
+
+            # A terminal job is not an error to cancel: report its actual state.
+            cancelled = c.call("cancel_job", {"job_id": job_id})
+            assert cancelled["status"] == "completed", cancelled
+            assert cancelled["data"]["job_id"] == job_id
+            assert cancelled["data"]["status"] == "completed"
+            assert cancelled["data"]["in_flight"] is False
+        finally:
+            c.close()
+
+    def test_job_tools_report_unknown_ids(self, mcp_project: Path) -> None:
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            status = c.call("get_job_status", {"job_id": "job_missing"})
+            assert status.get("error") == "NOT_FOUND", status
+            cancel = c.call("cancel_job", {"job_id": "job_missing"})
+            assert cancel.get("error") == "NOT_FOUND", cancel
+        finally:
+            c.close()
+
     def test_profile_disclosure_strips_or_shows_category_values(
         self, mcp_project: Path, full_disclosure_project: Path
     ) -> None:
