@@ -220,6 +220,50 @@ class TestJourneyProfile:
         artifact_cost = json.loads(Path(no_cost["path"]).read_text(encoding="utf-8"))
         assert artifact_cost["budget"]["max_cost"] == 0
 
+    def test_profile_row_budget_bounds_evidence_mid_run(self, project: Path) -> None:
+        """A positive row budget is enforced *inside* the run, not just recorded.
+
+        The zero case is pinned separately; this is the ordinary case — a budget smaller than
+        the dataset — where the interesting failure is silent: probes that no longer fit must
+        be refused and recorded, not skipped as if the profile were complete.
+        """
+        run_qc(project, "policy", "grant", "strict-local", "demo", "--dataset", "people.jsonl")
+
+        control = json.loads(
+            run_qc(project, "profile", "run", "demo", "people.jsonl", "--json").stdout
+        )
+
+        def budgeted(rows: int) -> tuple[dict, dict]:
+            out = run_qc(
+                project,
+                "profile",
+                "run",
+                "demo",
+                "people.jsonl",
+                "--max-rows",
+                str(rows),
+                "--json",
+            )
+            payload = json.loads(out.stdout)
+            return payload, json.loads(Path(payload["path"]).read_text(encoding="utf-8"))
+
+        two, two_artifact = budgeted(2)
+        five, five_artifact = budgeted(5)
+
+        # Fewer probes fit under a budget, and a tighter budget fits no more than a looser one.
+        assert two["queries_used"] < control["queries_used"], two
+        assert five["queries_used"] < control["queries_used"], five
+        assert two["queries_used"] <= five["queries_used"], (two, five)
+
+        # The probes that did not fit are named, rather than the profile looking complete.
+        assert two["incomplete_checks"], two
+        assert five["incomplete_checks"], five
+
+        # The artifact records the budget it ran under, and the run actually reached it.
+        assert two_artifact["budget"]["max_rows"] == 2
+        assert five_artifact["budget"]["max_rows"] == 5
+        assert two_artifact["budget_usage"]["rows"] >= 2, two_artifact["budget_usage"]
+
     def test_profile_requires_policy_grant(self, project: Path) -> None:
         # deny-by-default: no grant yet
         proc = run_qc(project, "profile", "run", "demo", "people.jsonl", expect=4)
