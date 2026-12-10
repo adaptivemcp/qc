@@ -156,6 +156,20 @@ def _auth_for(token: str, cfg: Any, any_http_url: Any, auth_settings: Any) -> tu
     )
 
 
+def _hide_validation_inputs() -> None:
+    """Keep validation errors from echoing submitted values.
+
+    FastMCP builds an argument model from each tool's signature and validates *before* the
+    dispatcher runs, formatting the error itself. Pydantic's default message includes
+    `input_value='…'`, which would put a submitted value (a profile id, a path, a cell) into
+    the client-visible error — the opposite of `docs/mcp.md`. Hiding inputs leaves the field
+    path and the constraint, and the dispatcher's own envelope still reports paths only.
+    """
+    from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
+
+    ArgModelBase.model_config["hide_input_in_errors"] = True
+
+
 def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
     """FastMCP server with bearer auth. The rate limit wraps the ASGI app; see `build_http_app`."""
     from mcp.server.auth.settings import AuthSettings
@@ -163,6 +177,7 @@ def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
 
     from qc.mcp.schemas import TOOL_SPECS as specs
 
+    _hide_validation_inputs()
     service = QCService(runtime, transport="mcp-http")
     dispatch = build_dispatch(service)
 
@@ -288,6 +303,7 @@ def build_http_app(runtime: Runtime, token: str, cfg: Any) -> Any:
 
 def build_server(runtime: Runtime, *, transport: str = "mcp-stdio") -> Any:
     """Build a FastMCP server exposing exactly the v1 tool set."""
+    _hide_validation_inputs()
     service = QCService(runtime, transport=transport)
     dispatch = build_dispatch(service)
     server = FastMCP(name="qc", instructions=INSTRUCTIONS)

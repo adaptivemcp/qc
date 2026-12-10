@@ -100,7 +100,8 @@ Errors use stable codes: `POLICY_DENIED`, `BUDGET_EXCEEDED`,
 `SOURCE_UNAVAILABLE`, `UNSUPPORTED_CAPABILITY`, `VALIDATION_FAILED`,
 `NOT_FOUND`, `AUTH_FAILED`, `CANCELLED`, `INTERNAL`. Error text never
 contains secrets, raw values, internal network details, or unapproved
-schema (validation errors report field *paths* only).
+schema (a validation error names the field path — and, at the transport, the failed
+constraint from the published schema — but never the submitted value).
 
 An error envelope is returned as a **protocol-level MCP error**: the tool
 result carries `isError: true` with the same envelope as its

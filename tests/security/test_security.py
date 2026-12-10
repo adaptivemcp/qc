@@ -358,6 +358,50 @@ class TestMcpToolExclusions:
         assert out["error"] == "UNSUPPORTED_CAPABILITY"
 
 
+class TestMcpErrorEnvelope:
+    """`docs/mcp.md`: validation errors report field paths, never the submitted values."""
+
+    def test_pydantic_errors_report_field_paths_only(self) -> None:
+        import json
+
+        from pydantic import BaseModel, Field, ValidationError
+
+        from qc.mcp.service import envelope_error
+
+        class Input(BaseModel):
+            a: str = Field(max_length=3)
+            b: str = Field(max_length=3)
+            c: str = Field(max_length=3)
+            d: str = Field(max_length=3)
+            e: str = Field(max_length=3)
+            f: str = Field(max_length=3)
+
+        secret = "alice@example.com"
+        with pytest.raises(ValidationError) as caught:
+            Input(a=secret, b=secret, c=secret, d=secret, e=secret, f=secret)
+
+        out = envelope_error(caught.value)
+        blob = json.dumps(out)
+
+        assert out["error"] == "VALIDATION_FAILED"
+        assert out["message"] == "invalid tool arguments"
+        # At most five paths, in order; never the input.
+        assert out["detail"]["fields"] == "a, b, c, d, e"
+        assert secret not in blob
+        assert "input_value" not in blob
+
+    def test_internal_errors_do_not_echo_the_exception(self) -> None:
+        import json
+
+        from qc.mcp.service import envelope_error
+
+        out = envelope_error(RuntimeError(f"connection to postgres://user:{'pw'} failed"))
+
+        assert out["error"] == "INTERNAL"
+        assert out["message"] == "internal error; see server logs"
+        assert "postgres://" not in json.dumps(out)
+
+
 class TestHttpAuth:
     def test_refuses_disabled_auth(self, tmp_path: Path) -> None:
         from qc.domain.errors import AuthError

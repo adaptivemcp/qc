@@ -455,6 +455,24 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_validation_errors_name_field_paths_not_values(self, mcp_project: Path) -> None:
+        """`docs/mcp.md`: validation errors report field paths only, never input values."""
+        secret = "alice@example.com-" + "x" * 120  # looks like a value, exceeds max_length
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            out = c.call("get_profile", {"profile_id": secret})
+            assert out.get("error") == "VALIDATION_FAILED", out
+            # The field path is named; the submitted value is not echoed back.
+            assert "profile_id" in out["message"]
+            blob = json.dumps(out)
+            assert secret not in blob
+            assert "alice@example.com" not in blob
+            # Pydantic's own marker for an echoed input; absence is the guaranteed part.
+            assert "input_value" not in blob, blob
+        finally:
+            c.close()
+
     def test_profile_disclosure_strips_or_shows_category_values(
         self, mcp_project: Path, full_disclosure_project: Path
     ) -> None:
