@@ -33,8 +33,9 @@ be satisfied; `--strict` also fails on soft distribution misses.
 5. **Learned categorical/distribution samplers** — observed frequencies,
    numeric ranges, temporal ranges, boolean rates
 6. **Generic type-aware generators** — string lengths, JSON shapes
-7. **Fail closed** — `unsupported-field` error unless
-   `--allow-fallbacks` is passed (recorded as a strategy fallback)
+7. **Fail closed** — a `GenerationError` naming the column and its logical type unless
+   `--allow-fallbacks` is passed; then the column is recorded as a strategy fallback and
+   filled with the type-aware generic value
 
 Every strategy implements `can_generate / plan / generate`. A unique
 column never selects the bounded categorical pool (it cannot satisfy
