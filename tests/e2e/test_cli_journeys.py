@@ -544,6 +544,33 @@ class TestJourneyGenerate:
             for p in (project / "profiles").glob("*.profile.json")
         )
 
+    def test_generation_is_byte_identical_for_the_same_seed(
+        self, project: Path, profile_id: str
+    ) -> None:
+        """`docs/synthetic-data.md`: same profile + seed + versions ⇒ byte-identical output."""
+        plan_out = run_qc(
+            project, "generate", "plan", profile_id, "--rows", "20", "--seed", "11", "--json"
+        )
+        plan = json.loads(plan_out.stdout)
+        plan_file = next((project / "reports").glob("*.plan.json"))
+
+        def generate(name: str, *extra: str) -> Path:
+            out = project / "output" / name
+            run_qc(project, "generate", "run", str(plan_file), "--output", str(out), *extra)
+            return out
+
+        first = generate("seed-first.jsonl")
+        second = generate("seed-second.jsonl")
+        assert first.read_bytes() == second.read_bytes()
+
+        # The claim is seed-dependent: a different seed must change the sample.
+        other = generate("seed-other.jsonl", "--seed", "12")
+        assert other.read_bytes() != first.read_bytes()
+
+        # `--seed` overrides the same plan field, so naming the plan's seed reproduces it.
+        explicit = generate("seed-explicit.jsonl", "--seed", str(plan["seed"]))
+        assert explicit.read_bytes() == first.read_bytes()
+
     def test_plan_run_validate(self, project: Path, profile_id: str) -> None:
         plan_out = run_qc(
             project,
