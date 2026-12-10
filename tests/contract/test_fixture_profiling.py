@@ -12,7 +12,7 @@ from qc.config.policies import parse_policy
 from qc.connectors.fixture import FixtureConnector
 from qc.domain.enums import Budget, LogicalType, Measurement
 from qc.domain.errors import BudgetExceededError, NotFoundError, PolicyDeniedError
-from qc.domain.models import SCHEMA_VERSION_PROFILE, DatasetRef, SourceConfig
+from qc.domain.models import SCHEMA_VERSION_PROFILE, DatasetRef, EphemeralRow, SourceConfig
 from qc.profiling.engine import Profiler, ProfileSettings
 from qc.security.policy import PolicyEngine
 
@@ -305,3 +305,55 @@ sources:
         email = next(c for c in result.artifact.columns if c.name == "email")
         assert email.top_categories == []
         assert "alice@example.com" not in result.artifact.model_dump_json()
+
+
+class TestRepresentativenessInArtifact:
+    """`docs/profiling.md`: the artifact states coverage, the shortfall, and no sampling."""
+
+    async def test_a_short_sample_names_the_shortfall(self, fixture_root: Path) -> None:
+        # The engine passes the requested size, not just what arrived; without that wiring
+        # the disclosure can never distinguish "the table has 3 rows" from "asked for 8,
+        # got 3".
+        class ShortSampler(FixtureConnector):
+            async def sample_rows(self, config, request):  # type: ignore[no-untyped-def]
+                rows = self._load(self._resolve(request.dataset))
+                cols = request.columns or self._columns(rows)
+                for i, row in enumerate(rows[:3]):
+                    yield EphemeralRow(values={c: row.get(c) for c in cols}, row_number=i + 1)
+
+        connector = ShortSampler(fixture_root)
+        profiler = Profiler(connector, policy_for(fixture_root))
+        try:
+            result = await profiler.profile(
+                source_config(),
+                dataset("people.jsonl"),
+                ProfileSettings(sample_size=1000),
+            )
+        finally:
+            await connector.close()
+
+        rep = result.artifact.representativeness
+        assert rep is not None
+        assert rep.sampled_rows == 3
+        # The fixture has 8 rows, so that is what the engine asked for.
+        assert any(
+            "sample reached 3 of the requested 8 rows" in limitation
+            for limitation in rep.limitations
+        )
+
+    async def test_a_zero_row_budget_gets_the_no_sampling_statement(
+        self, fixture_root: Path
+    ) -> None:
+        # Budget 0 skips sampling, but the row count is still known. The record must say
+        # "no sampling was performed", not "sampled 0 of N rows by none".
+        result = await run_profile(
+            fixture_root,
+            "people.jsonl",
+            ProfileSettings(budget=Budget(max_rows=0)),
+        )
+
+        rep = result.artifact.representativeness
+        assert rep is not None
+        assert rep.statement.startswith("no sampling was performed")
+        assert rep.coverage is None
+        assert rep.total_rows == 8  # the total is known; it just was not sampled

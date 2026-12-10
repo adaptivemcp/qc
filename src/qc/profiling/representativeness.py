@@ -36,11 +36,10 @@ def summarize_sampling(
     limitations: list[str] = []
     coverage: float | None = None
 
-    if total_rows is not None and total_rows > 0:
-        coverage = round(min(sampled_rows / total_rows, 1.0), 6)
-    elif sampled_rows > 0:
-        limitations.append("total row count unknown; coverage cannot be stated")
-    else:
+    # "No sampling" is its own case whatever the total: a budget-0 run still knows the row
+    # count, and the alternative — "sampled 0 of N rows by none" — reads like a sample that
+    # found nothing. It also must not report 0% coverage as if the table had been surveyed.
+    if sampled_rows == 0:
         limitations.append("no rows were sampled")
         return Representativeness(
             method=method,
@@ -53,6 +52,11 @@ def summarize_sampling(
             "metadata and aggregates",
             limitations=limitations,
         )
+
+    if total_rows is not None and total_rows > 0:
+        coverage = round(min(sampled_rows / total_rows, 1.0), 6)
+    else:
+        limitations.append("total row count unknown; coverage cannot be stated")
 
     if total_measurement == Measurement.ESTIMATED:
         limitations.append("total row count is a metadata estimate, not an exact count")

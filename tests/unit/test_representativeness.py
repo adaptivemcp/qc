@@ -112,3 +112,74 @@ def test_a_short_sample_names_the_shortfall() -> None:
     )
 
     assert any("400 of the requested 1,000 rows" in limitation for limitation in record.limitations)
+
+
+def test_coverage_is_clamped_when_more_rows_arrive_than_the_total() -> None:
+    # docs/profiling.md: "coverage is sampled / total, clamped to 1.0". An estimate (or a
+    # smaller count) can make the sample look bigger than the table; the record must not
+    # claim more than 100% seen.
+    record = summarize_sampling(
+        method=SamplingMethod.STABLE_KEY,
+        sampled_rows=120,
+        total_rows=100,
+        total_measurement=Measurement.ESTIMATED,
+        requested_sample_size=120,
+    )
+
+    assert record.coverage == 1.0
+    assert "(100.00% coverage)" in record.statement
+
+
+def test_a_sub_one_percent_sample_is_called_a_spot_check() -> None:
+    # Below SMALL_COVERAGE (1%) the sentence changes: a reader is told this is a spot check,
+    # not a survey.
+    record = summarize_sampling(
+        method=SamplingMethod.STABLE_KEY,
+        sampled_rows=5,
+        total_rows=1_000,
+        total_measurement=Measurement.EXACT,
+        requested_sample_size=5,
+    )
+
+    assert record.coverage == 0.005
+    assert "a spot check of the dataset" in record.statement
+    assert record.confidence == Confidence.LOW
+
+
+def test_the_coverage_boundaries_are_inclusive_where_documented() -> None:
+    # The confidence rule is "medium for >= 20% of an exactly-counted table"; the spot-check
+    # wording is "< 1%". Exactly on the boundary must land on the documented side.
+    at_useful = summarize_sampling(
+        method=SamplingMethod.STABLE_KEY,
+        sampled_rows=20,
+        total_rows=100,
+        total_measurement=Measurement.EXACT,
+        requested_sample_size=20,
+    )
+    at_small = summarize_sampling(
+        method=SamplingMethod.STABLE_KEY,
+        sampled_rows=1,
+        total_rows=100,
+        total_measurement=Measurement.EXACT,
+        requested_sample_size=1,
+    )
+
+    assert at_useful.coverage == 0.2
+    assert at_useful.confidence == Confidence.MEDIUM
+    assert "a sample of the dataset" in at_small.statement
+    assert "spot check" not in at_small.statement
+
+
+def test_no_rows_with_a_known_total_still_states_no_sampling() -> None:
+    # "no sampling (budget 0, or a source that cannot sample) gets its own statement": the
+    # known total does not change that, and the coverage stays unknown rather than 0.
+    record = summarize_sampling(
+        method=SamplingMethod.NONE,
+        sampled_rows=0,
+        total_rows=100_000,
+        total_measurement=Measurement.EXACT,
+    )
+
+    assert record.coverage is None
+    assert record.confidence == Confidence.UNKNOWN
+    assert record.statement.startswith("no sampling was performed")
