@@ -544,6 +544,53 @@ class TestJourneyGenerate:
             for p in (project / "profiles").glob("*.profile.json")
         )
 
+    def test_hard_failure_exits_7_and_strict_turns_soft_into_7(
+        self, project: Path, profile_id: str
+    ) -> None:
+        """`docs/synthetic-data.md`: exit 7 on a hard miss; `--strict` extends it to soft."""
+
+        def newest_plan() -> Path:
+            return max(
+                (project / "reports").glob("*.plan.json"),
+                key=lambda path: path.stat().st_mtime,
+            )
+
+        # Hard: force a wrong type through a strategy override, so type_validity fails.
+        run_qc(
+            project,
+            "generate",
+            "plan",
+            profile_id,
+            "--rows",
+            "5",
+            "--seed",
+            "3",
+            "--strategy",
+            "age=redact_placeholder",
+            "--json",
+        )
+        hard = run_qc(project, "generate", "run", str(newest_plan()), "--json", expect=7)
+        hard_report = json.loads(hard.stdout)
+        assert hard_report["status"] == "failed"
+        assert any("type_validity" in name for name in hard_report["constraint_violations"])
+
+        # Soft: a one-row sample cannot reproduce the observed categorical distribution, so a
+        # soft tolerance misses while every hard constraint still passes.
+        run_qc(project, "generate", "plan", profile_id, "--rows", "1", "--seed", "3", "--json")
+        soft_plan = newest_plan()
+        soft = run_qc(project, "generate", "run", str(soft_plan), "--json")
+        # A successful run emits the job wrapper; the report is inside it.
+        soft_report = json.loads(soft.stdout)["report"]
+        assert soft_report["status"] == "completed"
+        assert soft_report["constraint_violations"] == []
+        assert soft_report["approximated_properties"]
+
+        strict = run_qc(project, "generate", "run", str(soft_plan), "--json", "--strict", expect=7)
+        strict_report = json.loads(strict.stdout)
+        assert strict_report["status"] == "failed"
+        # Still no hard failure: `--strict` is what turned this into failure 7.
+        assert strict_report["constraint_violations"] == []
+
     def test_generation_is_byte_identical_for_the_same_seed(
         self, project: Path, profile_id: str
     ) -> None:
