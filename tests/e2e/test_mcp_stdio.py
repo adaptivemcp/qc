@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,23 @@ EXCLUDED = {
     "export_to_url",
     "get_raw_rows",
 }
+
+
+@pytest.fixture
+def inline_byte_cap(mcp_project: Path) -> Callable[[int], Path]:
+    """Rewrite the project's `max_inline_mcp_bytes`; a new client reads it at startup."""
+
+    def with_cap(cap: int) -> Path:
+        config = mcp_project / "qc.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                "max_inline_mcp_bytes = 65536", f"max_inline_mcp_bytes = {cap}"
+            ),
+            encoding="utf-8",
+        )
+        return mcp_project
+
+    return with_cap
 
 
 @pytest.fixture
@@ -352,6 +370,45 @@ class TestMcpStdio:
             )
             assert out["status"] == "error"
             assert out["error"] == "POLICY_DENIED"
+        finally:
+            c.close()
+
+    def test_inline_byte_limit_enforced(self, inline_byte_cap: Callable[[int], Path]) -> None:
+        # The row cap cannot bound the payload — one row can be large — so the byte ceiling
+        # is the one that actually bounds what leaves the process (SPEC 12.6).
+        project = inline_byte_cap(65_536)
+        c = StdioClient(project)
+        try:
+            c.initialize()
+            ok = c.call(
+                "preview_sanitized_data",
+                {
+                    "source_id": "demo",
+                    "dataset_id": "people.jsonl",
+                    "policy_id": "strict-local",
+                    "limit": 3,
+                },
+            )
+            assert ok["status"] == "completed", ok
+        finally:
+            c.close()
+
+        project = inline_byte_cap(64)  # any real row exceeds this
+        c = StdioClient(project)
+        try:
+            c.initialize()
+            refused = c.call(
+                "preview_sanitized_data",
+                {
+                    "source_id": "demo",
+                    "dataset_id": "people.jsonl",
+                    "policy_id": "strict-local",
+                    "limit": 3,
+                },
+            )
+            assert refused["status"] == "error", refused
+            assert refused["error"] == "BUDGET_EXCEEDED", refused
+            assert "max_inline_mcp_bytes" in refused["message"], refused
         finally:
             c.close()
 

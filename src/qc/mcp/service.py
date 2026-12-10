@@ -391,6 +391,7 @@ class QCService:
                 columns=args.columns,
             )
         )
+        _enforce_inline_bytes(result["rows"], self.ceiling.max_inline_mcp_bytes)
         return Envelope.build(
             {
                 "rows": result["rows"],
@@ -456,6 +457,7 @@ class QCService:
                 json.loads(line)
                 for line in Path(result["output"]).read_text(encoding="utf-8").splitlines()[:limit]
             ]
+            _enforce_inline_bytes(rows, self.ceiling.max_inline_mcp_bytes)
             data["rows"] = rows
             data["truncated_rows"] = rep.rows_generated > limit
         return Envelope.build(
@@ -621,6 +623,28 @@ def build_dispatch(service: QCService) -> dict[str, Any]:
         "cancel_job": service.cancel_job,
         "get_policy_summary": service.get_policy_summary,
     }
+
+
+def _payload_bytes(rows: list[dict[str, Any]]) -> int:
+    """Serialized size of the inline rows, in UTF-8 bytes — what actually leaves QC."""
+    return len(json.dumps(rows, ensure_ascii=False).encode("utf-8"))
+
+
+def _enforce_inline_bytes(rows: list[dict[str, Any]], limit: int) -> None:
+    """Refuse an inline payload larger than `max_inline_mcp_bytes` (SPEC 12.6).
+
+    The row cap cannot bound the response — one sanitized row can be megabytes — so the byte
+    ceiling is enforced on the serialized rows. It fails closed instead of truncating: a
+    caller that asked for N rows and silently got fewer bytes would be reading a different
+    answer than the one it requested.
+    """
+    size = _payload_bytes(rows)
+    if size > limit:
+        raise BudgetExceededError(
+            f"inline rows would serialize to {size} bytes, over the server's {limit}-byte "
+            "max_inline_mcp_bytes; lower limit or request a summary",
+            dimension="inline_mcp_bytes",
+        )
 
 
 def call_tool(dispatch: dict[str, Any], name: str, raw: dict[str, Any]) -> dict[str, Any]:

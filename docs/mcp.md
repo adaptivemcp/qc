@@ -118,7 +118,13 @@ the stable `error` code and message.
 3. **Budgets** — tool args can only *narrow* server ceilings; exceeding
    schema bounds returns `VALIDATION_FAILED`.
 4. **Row/byte caps** — inline responses bounded by `max_inline_mcp_rows`
-   (default 20) and `max_inline_mcp_bytes`.
+   (default 20) and `max_inline_mcp_bytes` (default 64 KiB). The row count is checked
+   against the *request* (a `limit` above the ceiling is a validation error); the byte
+   ceiling is checked against the **serialized rows**, because one row can be arbitrarily
+   large. Exceeding it fails closed with `BUDGET_EXCEEDED` and names both sizes — a truncated
+   inline payload is never returned in place of the one that was requested. This applies to
+   both disclosure paths (`preview_sanitized_data` and `generate_synthetic_data` with
+   `output_format = "inline"`).
 5. **Audit** — every operation recorded with correlation id, decision,
    counts, duration; no raw rows or credentials.
 6. **Cancellation** — `cancel_job` marks the job and closes connector
