@@ -21,26 +21,26 @@ limitations, and how to read confidence labels (SPEC section 7).
 7. **Relationship probes** — declared FKs first; inferred key candidates
    from sampled uniqueness/nullability; functional-dependency hints.
 8. **Sensitivity detection** — layered name/format/entropy detectors.
-9. **Confidence & stopping** — budget gates and utility thresholds.
+9. **Confidence & stopping** — budget and deadline gates, then the artifact.
 10. **Finalization** — evidence summaries, budget usage, uncertainty,
     profile version saved as JSON.
 
 ## Query planner
 
-Each candidate probe carries expected information gain, estimated cost,
-privacy risk, required capabilities, and dependencies. Probes are ranked
-by:
+The pipeline is an **ordered sequence of stages** (cheap aggregates, sampling, pattern
+inference, edge-case probes, relationship probes), not a ranked market of probes: a stage
+either runs or is skipped, and the reason is recorded.
 
-```
-priority = expected_information_gain * uncertainty_weight / max(estimated_cost, cost_floor)
-```
+Gates run *before* the probe they gate, in order: cancellation, the full-scan permission,
+the budget (estimated rows/bytes and one query), then the runtime deadline. A probe a gate
+refuses is recorded as a skipped `ProbeDecision` with its reason, and evidence already
+collected is kept. Each decision also carries a `priority` value — a descriptive label on
+the record, not an ordering that changes what runs.
 
-This is a **heuristic, not a statistical guarantee**. Privacy and budget
-gates run *before* ranking. Every selected and skipped probe is recorded
-(`ProbeDecision`) so you can see why profiling stopped. Stopping occurs
-when any budget is exhausted, remaining probes fall below the utility
-threshold, confidence targets are met, the user cancels, or repeated
-transient failures occur.
+Profiling stops when the pipeline finishes, a budget or the deadline refuses the next probe,
+or the run is cancelled. There is **no information-gain threshold and no confidence target**
+that ends a run early; an earlier version of this page described such rules, but they were
+never implemented (the `COST_FLOOR`/`UTILITY_THRESHOLD` constants were unused and are gone).
 
 ## Budgets
 

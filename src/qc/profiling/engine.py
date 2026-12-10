@@ -4,10 +4,10 @@ Stages: preflight → metadata → cheap aggregates → representative
 sampling → pattern inference → edge-case probes → relationship probes →
 sensitivity detection → confidence/stopping → artifact finalization.
 
-The planner ranks candidate probes by
-``priority = info_gain * uncertainty_weight / max(cost, floor)``
-after privacy and budget gates, and logs why each probe was selected or
-skipped. The score is a heuristic, not a statistical guarantee.
+The pipeline is an ordered sequence of stages, not a ranked market of probes: a stage runs
+or is skipped, gates run before the probe they gate, and every selected and skipped probe is
+logged with its reason (``ProbeDecision``). The ``priority`` on that record is a descriptive
+label, not a scheduler.
 """
 
 from __future__ import annotations
@@ -61,9 +61,6 @@ from qc.security.sensitivity import DetectorConfig, detect_sensitivity
 
 log = get_logger("profiling")
 
-COST_FLOOR = 1.0
-UTILITY_THRESHOLD = 0.05
-
 
 @dataclass
 class ProbeDecision:
@@ -72,6 +69,7 @@ class ProbeDecision:
     probe: str
     column: str | None
     selected: bool
+    #: Descriptive only: nothing sorts by it. The pipeline is ordered, not scheduled.
     priority: float
     reason: str
 
