@@ -80,8 +80,9 @@ keeps `__null__` / `__false__` / `__zero__` / `__empty__` distinct.
 ## Privacy controls
 
 - Rare categories below `rare_category_min` are suppressed at profile
-  time; generated distributions include an `__other__` bucket rather
-  than rare individuals.
+  time and never reach the generator: generated values come only from the
+  surviving categories. The fidelity metric folds any category outside the
+  observed set into an `__other__` bucket, so the tail is *measured*, not emitted.
 - Whole source rows are never used as generation shortcuts.
 - Free text defaults to redaction (`[synthetic free text]`); values are
   never sent to an LLM.
