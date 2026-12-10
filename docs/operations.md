@@ -160,7 +160,11 @@ The gateway (your existing OIDC reverse proxy: Envoy, oauth2-proxy, a
 cloud API gateway, …) is the resource server: it validates the client's
 token against the provider's JWKS and then presents QC's bearer on the
 upstream hop. QC keeps binding `127.0.0.1`, so only the gateway reaches it,
-and the per-client rate limit and source allowlist still apply at QC.
+and the rate limit and source allowlist still apply at QC. The limit is a
+**server-wide** budget (`rate_limit_per_minute`, 120/min by default) shared by every tool and
+caller: the tool-handler seam has no client identity, and the shared credential has only one
+member anyway. One caller can therefore spend the whole budget, so per-client limits belong at
+the gateway until the resource-server path lands ([#66](https://github.com/adaptivemcp/qc/issues/66)).
 Known limitation: the QC hop still uses one shared credential, so the
 gateway must be the only route in and must not forward arbitrary clients'
 `Authorization` through verbatim. That limitation is what the resource-server

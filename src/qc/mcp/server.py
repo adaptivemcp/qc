@@ -8,12 +8,14 @@ authentication and is denied unless explicitly enabled in config.
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
 from qc.application.runtime import Runtime
-from qc.domain.errors import AuthError, InvalidArgumentsError
+from qc.domain.errors import AuthError, BudgetExceededError, InvalidArgumentsError
 from qc.mcp.metadata import TOOLS_METADATA_EXTENSION, register_tools_metadata
 from qc.mcp.schemas import TOOL_SPECS
 from qc.mcp.service import QCService, build_dispatch, call_tool
@@ -151,7 +153,7 @@ def _auth_for(token: str, cfg: Any, any_http_url: Any, auth_settings: Any) -> tu
 
 
 def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
-    """FastMCP server with bearer auth + per-client rate limiting wired."""
+    """FastMCP server with bearer auth and a server-wide rate limit wired."""
     from collections import defaultdict
 
     from mcp.server.auth.settings import AuthSettings
@@ -185,17 +187,39 @@ def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
     return server
 
 
-def _rate_limit_guard(hits: dict[str, list[float]], window: float, limit: float):  # type: ignore[no-untyped-def]
-    def guard(name: str) -> None:
-        import time
+#: One bucket, because this seam has no client identity to key a second one on.
+_RATE_LIMIT_BUCKET = "server"
 
-        now = time.monotonic()
-        hits["global"] = [t for t in hits["global"] if now - t < window]
-        if len(hits["global"]) >= limit:
-            from qc.domain.errors import BudgetExceededError
 
-            raise BudgetExceededError("rate limit exceeded for this client", dimension="rate_limit")
-        hits["global"].append(now)
+def _rate_limit_guard(
+    hits: dict[str, list[float]],
+    window: float,
+    limit: float,
+    clock: Callable[[], float] = time.monotonic,
+) -> Callable[[str], None]:
+    """Reject tool calls after ``limit`` invocations inside ``window``, server-wide.
+
+    The budget is deliberately shared rather than per-client: the tool handler is handed the
+    tool name, and the SDK's request context carries the JSON-RPC request, not the HTTP
+    identity, so there is no client id at this seam. With the default static token every
+    caller presents the same credential anyway, so "per-client" would have one member.
+    SPEC 12.6 asks for per-client limits; the honest place for them is in front of the
+    server (the gateway that terminates the caller's token) or an ASGI middleware where
+    ``request.user.access_token.client_id`` still exists. Until one of those lands this is
+    one budget for the process, and `docs/operations.md` says so instead of promising more.
+
+    ``clock`` is injectable so the window can be tested without sleeping.
+    """
+
+    def guard(_tool: str) -> None:
+        now = clock()
+        hits[_RATE_LIMIT_BUCKET] = [t for t in hits[_RATE_LIMIT_BUCKET] if now - t < window]
+        if len(hits[_RATE_LIMIT_BUCKET]) >= limit:
+            raise BudgetExceededError(
+                "server-wide rate limit exceeded; retry after the window",
+                dimension="rate_limit",
+            )
+        hits[_RATE_LIMIT_BUCKET].append(now)
 
     return guard
 
