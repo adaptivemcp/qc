@@ -36,7 +36,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = Path(__file__).with_name("plan.yml")
 PREFIX = "qc-ci"
-HEALTH_TIMEOUT = 90
+# A first-boot MySQL initialises InnoDB before it answers a ping, and on a busy machine that
+# has taken over 90 s (measured 2026-12-10, while a benchmark used the CPU). The timeout is
+# generous on purpose: it is not a performance assertion, it is a guard against hanging
+# forever — and a timeout prints the container's own log, so a real failure is still legible.
+HEALTH_TIMEOUT = 240
 
 
 class PlanError(Exception):
