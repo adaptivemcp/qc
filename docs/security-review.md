@@ -60,6 +60,7 @@ privacy, global-adversary re-identification, guaranteed anonymization (ADR-005).
 | HTTP bearer token is a v1 stopgap | Constant-time compare, but no rotation, audience or scopes | OIDC gateway (ADR-003) in front, which is the documented deployment |
 | MaxCompute live behaviour unverified | The bridge protocol is tested against a fake; a real driver may differ (#21) | The release gate in ADR-006 |
 | Spreadsheet connectors are mocked in the suite | Live access needs tenant credentials; the contract pins shape and read-only behaviour only | A live test tenant |
+| The HTTP rate limit is one server-wide budget, not per-client | The tool-handler seam has no client identity, and the static token has one principal, so one caller can spend the budget for everyone (SPEC 12.6) | Per-client limits where `client_id` still exists — ASGI middleware or the gateway — see #66 |
 
 ## Re-running this review
 
