@@ -166,6 +166,10 @@ class Profiler:
                 if settings.budget.max_runtime_seconds is not None
                 else max_runtime
             ),
+            # Recorded, not enforced here: probes report no provider cost, so there is
+            # nothing to compare against (docs/profiling.md). Dropping it made the artifact
+            # claim a budget the run had not been given.
+            max_cost=settings.budget.max_cost,
         )
         usage = BudgetUsage()
         decisions: list[ProbeDecision] = []

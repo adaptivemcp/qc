@@ -51,6 +51,16 @@ class TestBudget:
         u = BudgetUsage(queries=1)
         assert u.exhausted(Budget(max_queries=0)) == "max_queries"
 
+    def test_exhausted_by_cost_when_a_layer_attributes_it(self) -> None:
+        # Profiling reports no cost, so this branch is unreachable there
+        # (docs/profiling.md says so); it must still be right for the layers that do.
+        u = BudgetUsage(cost=1.5)
+        assert u.exhausted(Budget(max_cost=1.0)) == "max_cost"
+        # At the budget is allowed; the comparison is strict.
+        assert u.exhausted(Budget(max_cost=1.5)) is None
+        assert u.exhausted(Budget(max_cost=2.0)) is None
+        assert u.exhausted(Budget()) is None
+
     def test_merge_override(self) -> None:
         base = Budget(max_queries=10, max_rows=100)
         merged = base.merge(Budget(max_rows=5))

@@ -58,6 +58,12 @@ budget mid-run does not corrupt the profile: completed evidence is kept,
 blocked probes are listed under `incomplete_checks`, and the run fails
 with exit code 5 only if *no* evidence could be collected.
 
+`--max-cost` is the exception to "zero refuses everything": it is recorded in the
+artifact, but a profiling probe reports no provider cost, so the budget binds only where a
+layer actually attributes cost (`BudgetUsage.exhausted` reports `max_cost` there). Measured
+2026-12-10: `--max-cost 0` produces the same profile as the default — there is nothing to
+compare against, not a limit that was skipped.
+
 `--allow-full-scan` is required for probes that must read every row, and
 is denied unless the policy sets `budget.allow_full_scan: true`.
 

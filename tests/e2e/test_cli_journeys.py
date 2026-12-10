@@ -207,6 +207,19 @@ class TestJourneyProfile:
         assert no_bytes["queries_used"] == control["queries_used"]
         assert no_bytes["incomplete_checks"] == control["incomplete_checks"] == []
 
+        # `--max-cost` is documented as recorded-but-unenforced on a profile run (no probe
+        # reports provider cost). Pinned so that enforcing it has to update the docs and this
+        # test together.
+        no_cost = json.loads(
+            run_qc(
+                project, "profile", "run", "demo", "people.jsonl", "--max-cost", "0", "--json"
+            ).stdout
+        )
+        assert no_cost["queries_used"] == control["queries_used"]
+        assert no_cost["incomplete_checks"] == control["incomplete_checks"] == []
+        artifact_cost = json.loads(Path(no_cost["path"]).read_text(encoding="utf-8"))
+        assert artifact_cost["budget"]["max_cost"] == 0
+
     def test_profile_requires_policy_grant(self, project: Path) -> None:
         # deny-by-default: no grant yet
         proc = run_qc(project, "profile", "run", "demo", "people.jsonl", expect=4)
