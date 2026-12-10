@@ -13,6 +13,7 @@ skipped. The score is a heuristic, not a statistical guarantee.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -111,10 +112,14 @@ class Profiler:
         policy: PolicyEngine,
         *,
         ceiling: Ceiling | None = None,
+        now: Callable[[], float] = time.monotonic,
     ) -> None:
         self.connector = connector
         self.policy = policy
         self.ceiling = ceiling or Ceiling()
+        # Injectable clock: the runtime deadline is checked before each probe, and a test
+        # that sleeps to cross it is a test that fails on a busy machine.
+        self._now = now
         self.metrics = OperationMetrics(operation="profile")
         # expose cancellation to inner connector fetches (SPEC 6.1)
         if hasattr(connector, "cancel"):
@@ -129,7 +134,7 @@ class Profiler:
         actor: str = "local",
         transport: str = "cli",
     ) -> ProfileResult:
-        started = time.monotonic()
+        started = self._now()
         ctx = DecisionContext(
             source=source.name,
             dataset=dataset.qualified_name,
@@ -164,7 +169,14 @@ class Profiler:
         )
         usage = BudgetUsage()
         decisions: list[ProbeDecision] = []
-        deadline = time.monotonic() + (effective.max_runtime_seconds or max_runtime)
+        # `or` would turn a declared 0 ("none allowed", docs/policies.md) back into the
+        # policy ceiling; only an unset value falls back.
+        runtime_budget = (
+            effective.max_runtime_seconds
+            if effective.max_runtime_seconds is not None
+            else max_runtime
+        )
+        deadline = self._now() + runtime_budget
 
         if settings.predicate is not None and not isinstance(settings.predicate, dict):
             raise InvalidArgumentsError("predicate must be a typed mapping")
@@ -192,7 +204,7 @@ class Profiler:
                 self.metrics.budget_rejections += 1
                 decisions.append(ProbeDecision(probe, column, False, 0.0, "budget_gate"))
                 raise BudgetExceededError(f"budget exhausted before '{probe}'", dimension="budget")
-            if time.monotonic() > deadline:
+            if self._now() >= deadline:
                 decisions.append(ProbeDecision(probe, column, False, 0.0, "runtime_deadline"))
                 raise BudgetExceededError(f"runtime deadline before '{probe}'", dimension="runtime")
 
@@ -413,7 +425,7 @@ class Profiler:
                 "algorithm_version": PROFILE_ALGORITHM_VERSION,
                 "sample_method": sample_method.value,
             },
-            duration_seconds=time.monotonic() - started,
+            duration_seconds=self._now() - started,
         )
 
         if known_sensitive:

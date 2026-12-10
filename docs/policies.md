@@ -101,7 +101,10 @@ qc policy apply strict-local analytics.public.orders   # preview the decision
 ## Budget semantics
 
 - `max_rows` / `max_bytes` / `max_queries` / `max_runtime_seconds` —
-  per-operation; `0` means "none allowed", not "unlimited".
+  per-operation and narrowed by the server ceiling; `0` means "none allowed", not
+  "unlimited". For the runtime budget that means the deadline is *now*: every probe after
+  sampling is refused and recorded as `runtime_deadline`, rather than the `0` falling back to
+  the policy ceiling.
 - `allow_full_scan: false` (default) blocks any probe needing a full
   table read; `qc profile run --allow-full-scan` must *also* pass policy.
 - `allow_raw_samples` + `defaults.raw_row_output: allow` are both

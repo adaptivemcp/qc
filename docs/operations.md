@@ -345,8 +345,11 @@ caps are enforced in-process (`rate_limit_per_minute`,
 
 ## Cancellation and shutdown
 
-- Budget/runtime deadlines abort profiling with exit code 5; partial
-  profiles are marked with `incomplete_checks`.
+- Budget exhaustion aborts profiling with exit code 5 when no probe ran at all. A
+  **runtime deadline** is checked before each probe, not inside one: it stops new probes and
+  lets the in-flight query finish (the connector's own timeout owns that), so the profile
+  completes with the skipped probes named in `incomplete_checks` and `runtime_deadline`
+  decisions. `qc profile run --max-runtime` can only narrow the policy value.
 - MCP `cancel_job` marks the job and closes connector resources; the
   sidecar receives `job.cancel` → `Statement.cancel()`.
 - SIGINT/SIGTERM: graceful close of connectors, sidecar, HTTP server;
