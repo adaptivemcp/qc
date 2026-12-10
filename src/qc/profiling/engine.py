@@ -157,14 +157,18 @@ class Profiler:
             """Combine user budget with ceiling; None means unset, 0 is real."""
             return ceiling_val if user is None else min(user, ceiling_val)
 
+        def narrow_seconds(user: float | None, ceiling_val: float) -> float:
+            """The same rule for the runtime budget, which is seconds and may be fractional."""
+            return ceiling_val if user is None else min(user, ceiling_val)
+
         effective = Budget(
             max_queries=narrow(settings.budget.max_queries, int(max_queries)),
             max_rows=narrow(settings.budget.max_rows, int(max_rows)),
             max_bytes=narrow(settings.budget.max_bytes, int(max_bytes)),
-            max_runtime_seconds=(
-                settings.budget.max_runtime_seconds
-                if settings.budget.max_runtime_seconds is not None
-                else max_runtime
+            # A request may only narrow the ceiling here too (docs/policies.md). This used
+            # to take the request verbatim, so `--max-runtime 3600` beat a server cap of 5s.
+            max_runtime_seconds=narrow_seconds(
+                settings.budget.max_runtime_seconds, float(max_runtime)
             ),
             # Recorded, not enforced here: probes report no provider cost, so there is
             # nothing to compare against (docs/profiling.md). Dropping it made the artifact

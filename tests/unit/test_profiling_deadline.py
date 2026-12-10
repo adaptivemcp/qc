@@ -104,6 +104,23 @@ def test_the_deadline_stops_new_probes_and_records_them(project: Path) -> None:
     assert result.artifact.incomplete_checks
 
 
+def test_a_request_cannot_widen_the_runtime_budget_past_the_ceiling(project: Path) -> None:
+    # docs/policies.md: every budget is "narrowed by the server ceiling", and the ceiling is
+    # a "hard cap" that a request can only narrow further. The request used to win outright
+    # for the runtime budget, so asking for an hour beat a server cap of five seconds.
+    (project / "qc.toml").write_text(
+        "version = 1\n[budgets]\nmax_runtime_seconds = 5\n", encoding="utf-8"
+    )
+
+    # 90s per probe against a 5s cap: sampling runs, then every aggregate probe is late.
+    # Under the old behaviour the request's 3600s applied and nothing was refused.
+    result = _profile(project, [0.0], step=90.0, runtime_budget=3600.0)
+
+    assert result.artifact.budget.max_runtime_seconds == 5
+    assert any(d.reason == "runtime_deadline" for d in result.decisions)
+    assert result.artifact.incomplete_checks
+
+
 def test_a_zero_runtime_budget_allows_no_probe(project: Path) -> None:
     # docs/policies.md: "0 means 'none allowed', not 'unlimited'". The deadline is *now*, so
     # the first probe is already too late; before the fix, `0 or max_runtime` re-enabled the

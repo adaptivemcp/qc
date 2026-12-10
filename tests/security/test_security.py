@@ -94,6 +94,20 @@ class TestBudgetOverride:
         rows, _b, _r, _q = e.effective_budget()
         assert rows == 50
 
+    def test_every_budget_dimension_is_narrowed_by_the_ceiling(self) -> None:
+        # docs/policies.md: rows/bytes/runtime/queries are "per-operation and narrowed by
+        # the server ceiling", and a ceiling is a "hard cap ... policy can only narrow".
+        policy = parse_policy(STRICT)
+        policy.budget.max_rows = 1_000_000
+        policy.budget.max_bytes = 64_000_000
+        policy.budget.max_runtime_seconds = 3600.0
+        policy.budget.max_queries = 500
+        e = PolicyEngine(
+            policy,
+            Ceiling(max_rows=50, max_bytes=4096, max_runtime_seconds=5.0, max_queries=7),
+        )
+        assert e.effective_budget() == (50, 4096, 5.0, 7)
+
     def test_write_ceiling_always_off(self) -> None:
         policy = parse_policy(STRICT)
         policy.write_allowed = True
