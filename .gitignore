@@ -17,3 +17,6 @@ output/
 state.db
 *.local.*
 workbench/
+
+# Conformance harness output (tools/conformance/run.sh)
+conformance-results/

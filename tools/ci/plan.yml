@@ -1,0 +1,109 @@
+# The verification plan — what "green" means for this repository.
+#
+# GitHub Actions is deliberately not used here: every gate runs on the maintainer's
+# machine, so there is no hosted runner to configure, bill, or drift. This file is the
+# single source of truth, and `tools/ci/run.py` executes it:
+#
+#   uv run python tools/ci/run.py                  # every job
+#   uv run python tools/ci/run.py checks e2e       # named jobs, in dependency order
+#   uv run python tools/ci/run.py --list           # what exists, without running
+#
+# Tests read this file rather than a workflow (`tests/unit/test_connector_matrix.py`,
+# `tests/unit/test_conformance_plan.py`), so a documented claim that stops matching what
+# actually runs fails the suite.
+#
+# The interpreter is whatever `uv run` selects (`.python-version`, currently 3.12).
+# The hosted matrix also covered 3.13; to re-check that locally run the same plan on a
+# second interpreter:
+#
+#   uv run --python 3.13 python tools/ci/run.py checks
+
+jobs:
+  # Cheap checks first: lint and type errors fail in seconds, before anything is built,
+  # and every other job depends on this one.
+  checks:
+    description: Lint, format, types, unit/property/security tests, no-service contracts
+    steps:
+      - name: Sync dependencies
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check src tests
+      - name: Format check
+        run: uv run ruff format --check src tests
+      - name: Type check
+        run: uv run mypy
+      - name: Unit & property tests
+        run: uv run pytest tests/unit tests/property tests/security -q
+      # fixture, fake/bridge, and sqlite need no server, so they run here
+      - name: Contract tests (no external services)
+        run: uv run pytest tests/contract -q -k "fixture or fake or bridge or sqlite"
+
+  package:
+    description: Build the sdist+wheel and validate the metadata
+    steps:
+      - name: Sync dependencies
+        run: uv sync --locked
+      - name: Build
+        run: uv build
+      - name: Validate the distribution metadata
+        run: uvx twine check dist/*
+
+  # End-to-end CLI journeys + the real MCP stdio server. No external services (the server
+  # is spawned locally).
+  e2e:
+    needs: [checks]
+    steps:
+      - name: Sync dependencies
+        run: uv sync --locked
+      - name: End-to-end tests
+        run: uv run pytest tests/e2e -q
+
+  # The live connector matrix. `tests/unit/test_connector_matrix.py` compares
+  # `docs/connectors.md` against this job, so images added or removed here force the doc
+  # to follow.
+  #
+  # Host ports are ephemeral (`127.0.0.1::<container port>`): a developer machine may
+  # already have a database on the default port, and the DSNs are built from the ports the
+  # runner actually got, not from assumptions. `{postgres}` / `{mysql}` are substituted
+  # with those host ports.
+  integration-db:
+    needs: [checks]
+    description: Live PostgreSQL 16 + MySQL 8.4 connector contract tests
+    services:
+      postgres:
+        image: postgres:16
+        container_port: 5432
+        health: pg_isready -U qc_test
+        env:
+          POSTGRES_PASSWORD: qc_test
+          POSTGRES_USER: qc_test
+          POSTGRES_DB: qc_test
+      mysql:
+        image: mysql:8.4
+        container_port: 3306
+        health: mysqladmin ping -h 127.0.0.1
+        env:
+          MYSQL_ROOT_PASSWORD: qc_test
+          MYSQL_DATABASE: qc_test
+          MYSQL_USER: qc_test
+          MYSQL_PASSWORD: qc_test
+    env:
+      QC_TEST_POSTGRES_DSN: "postgresql://qc_test:qc_test@127.0.0.1:{postgres}/qc_test"
+      QC_TEST_MYSQL_DSN: "mysql://qc_test:qc_test@127.0.0.1:{mysql}/qc_test"
+    steps:
+      - name: Sync dependencies
+        run: uv sync --locked
+      - name: Connector contract tests (live)
+        run: uv run pytest tests/integration tests/contract -q -m integration
+
+  # Blocking since qc#46: `initialize` advertises only what the server serves, the
+  # baseline holds 21 reviewed gaps, and a run has zero unexpected failures. A stale
+  # baseline entry fails here too, so the file cannot silently shrink.
+  conformance:
+    needs: [checks]
+    description: MCP server harness against the real HTTP server behind the bearer proxy
+    steps:
+      - name: Sync dependencies
+        run: uv sync --locked
+      - name: Serve QC over HTTP behind the token proxy, then run the harness
+        run: bash tools/conformance/run.sh

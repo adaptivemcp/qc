@@ -59,7 +59,7 @@ privacy, global-adversary re-identification, guaranteed anonymization (ADR-005).
 | Tokenization key via `QC_TOKENIZATION_KEY` | The key must live somewhere the process can read; a compromised host defeats it | KMS/HSM-backed key resolution |
 | HTTP bearer token is a v1 stopgap | Constant-time compare, but no rotation, audience or scopes | OIDC gateway (ADR-003) in front, which is the documented deployment |
 | MaxCompute live behaviour unverified | The bridge protocol is tested against a fake; a real driver may differ (#21) | The release gate in ADR-006 |
-| Spreadsheet connectors are mocked in CI | Live access needs tenant credentials; the contract pins shape and read-only behaviour only | A live test tenant in CI |
+| Spreadsheet connectors are mocked in the suite | Live access needs tenant credentials; the contract pins shape and read-only behaviour only | A live test tenant |
 
 ## Re-running this review
 
@@ -72,7 +72,7 @@ The review is a checklist, not a ceremony. Before a release:
 3. Confirm each accepted risk still has its reason; a new caller can retire one, and a
    changed constraint can invalidate one.
 4. Update the version and date above — the test compares the version with
-   `pyproject.toml`, so a stale record fails CI.
+   `pyproject.toml`, so a stale record fails the suite.
 
 ## Not covered
 

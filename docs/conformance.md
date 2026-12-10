@@ -120,64 +120,54 @@ ask the client for anything. A full run now has **zero unexpected failures**.
 
 ## Adoption phases
 
-**Phase 1 — advisory (done).** The job ran, uploaded `results/`, and never failed the
-build while the baseline was being populated.
+**Phase 1 — advisory (done).** The run existed, wrote `conformance-results/`, and did not
+block while the baseline was being populated.
 
 **Phase 2 — blocking (current).** #46 is fixed, the baseline holds 21 reviewed entries and
-a run has zero unexpected failures, so `continue-on-error` is gone. From here: a new
-failure fails CI, and a stale baseline entry fails CI (the harness exits 1 when a baselined
-scenario starts passing), so the baseline cannot silently shrink. A harness upgrade that
-adds scenarios will fail the job — that is the signal to review the new scenario, not to
-re-pin.
+a run has zero unexpected failures, so the gate blocks. From here: a new failure fails the
+`conformance` job, and a stale baseline entry fails it too (the harness exits 1 when a
+baselined scenario starts passing), so the baseline cannot silently shrink. A harness
+upgrade that adds scenarios will fail the job — that is the signal to review the new
+scenario, not to re-pin.
 
-## The CI job
+## The gate
 
-Wired in `.github/workflows/ci.yml` as the `conformance` job, **advisory**
-(`continue-on-error`) until #46 lands. It stands the server up behind the proxy and runs
-the harness:
+There is no hosted CI: every gate runs on the machine that holds the checkout, through one
+plan. The conformance job lives in `tools/ci/plan.yml` and is executed by
+`tools/ci/run.py`:
 
-```yaml
-  conformance:
-    runs-on: ubuntu-latest
-    needs: checks
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-      - run: uv sync --locked
-      - name: Serve QC over HTTP behind the token proxy
-        run: |
-          set -euo pipefail
-          uv run qc init --root "$RUNNER_TEMP/qc-project"
-          # enable [mcp.http] and point it at env:QC_MCP_HTTP_TOKEN (see qc.toml notes)
-          export QC_MCP_HTTP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "QC_MCP_HTTP_TOKEN=$QC_MCP_HTTP_TOKEN" >> "$GITHUB_ENV"
-          uv run qc mcp --transport http --root "$RUNNER_TEMP/qc-project" &
-          uv run python tools/conformance/bearer_proxy.py \
-            --listen 127.0.0.1:3001 --upstream http://127.0.0.1:8765 &
-          timeout 90 bash -c 'until curl -sf -X POST http://127.0.0.1:3001/mcp ... >/dev/null; do sleep 1; done'
-      - name: Conformance (advisory)
-        continue-on-error: true
-        run: |
-          npx -y @modelcontextprotocol/conformance@0.1.16 server \
-            --url http://127.0.0.1:3001/mcp \
-            --expected-failures tools/conformance/conformance-baseline.yml \
-            --output-dir conformance-results
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: conformance-results
-          path: conformance-results
+```bash
+uv run python tools/ci/run.py conformance   # or: bash tools/conformance/run.sh
 ```
 
-The workflow itself is the source of truth for the exact `qc.toml` patch; the token is
-generated per run and never stored.
+`tools/conformance/run.sh` is the whole job, and everything in it is throwaway:
+
+- `qc init` into a fresh `mktemp -d`, so no local project is touched;
+- the HTTP transport enabled on an **OS-chosen port** (a fixed 8765 collides with a
+  developer machine that already runs a server), with the token in
+  `QC_MCP_HTTP_TOKEN` — generated per run, never written to disk or argv;
+- `tools/conformance/bearer_proxy.py` on a second OS-chosen port, because the harness has
+  no header option and QC requires a bearer token;
+- a readiness poll before the harness starts, so a slow server fails as "never became
+  ready" with its log, not as a harness timeout;
+- `trap` cleanup of both processes and the temporary root, on success or failure.
+
+The harness invocation is the documented one, pinned and with the baseline:
+
+```bash
+npx -y @modelcontextprotocol/conformance@0.1.16 server \
+  --url "http://127.0.0.1:$PROXY_PORT/mcp" \
+  --expected-failures tools/conformance/conformance-baseline.yml \
+  --output-dir conformance-results
+```
+
+`tests/unit/test_conformance_plan.py` parses the plan and the script, so the doc, the plan
+and the script cannot name different versions or different baseline paths.
 
 ## What this buys, and what it does not
 
 - **Buys**: protocol evidence per scenario, a baseline that cannot go stale silently, and
-  a CI job that fails on regressions once phase 2 lands.
+  a blocking gate (`tools/ci/plan.yml` → `conformance`) that fails on regressions.
 - **Does not buy**: an SDK tier claim. QC is a server, not an SDK, and
   [`sdk-tiers.md`](sdk-tiers.md) already says so. `tier-check` is for SDK repositories;
   the server suite is the part that applies here.
@@ -189,18 +179,17 @@ generated per run and never stored.
 | Step | State |
 | --- | --- |
 | Baseline file with the harness's schema | ✅ `tools/conformance/conformance-baseline.yml` |
-| Plan, invocation and CI snippet | ✅ this page |
+| Plan, invocation and runnable gate | ✅ this page, `tools/conformance/run.sh`, `tools/ci/plan.yml` |
 | Loopback bearer proxy + tests | ✅ `tools/conformance/bearer_proxy.py` |
 | First real run through the proxy | ✅ 11 passed / 21 failed, 2026-11-06 |
 | Fix advertised-but-unimplemented capabilities | ✅ [#46](https://github.com/adaptivemcp/qc/issues/46) fixed |
-| Advisory CI job | ✅ ran while the baseline was populated |
-| Blocking CI job | ✅ `continue-on-error` removed; 0 unexpected failures |
+| Advisory phase | ✅ ran while the baseline was populated |
+| Blocking gate | ✅ `tools/ci/run.py conformance`; 0 unexpected failures |
 
-Entry point for a local run once the proxy exists:
+Entry points:
 
 ```bash
-npx -y @modelcontextprotocol/conformance@0.1.16 list
-npx -y @modelcontextprotocol/conformance@0.1.16 server \
-  --url http://127.0.0.1:3001/mcp \
-  --expected-failures tools/conformance/conformance-baseline.yml
+bash tools/conformance/run.sh            # server up, proxied, harness, cleanup
+uv run python tools/ci/run.py --list     # every gate this repo runs
+npx -y @modelcontextprotocol/conformance@0.1.16 list   # the harness's scenarios
 ```

@@ -572,7 +572,7 @@ in a cell cannot make the agent run SQL or call a tool it wasn't given.
 | [tools/make_demo_db.py](tools/make_demo_db.py) | deterministic sample SQLite DB for trying the pipeline |
 | [docs/gaps.md](docs/gaps.md) | development gap assessment and resolutions |
 | [docs/roadmap.md](docs/roadmap.md) | what ships before 1.0, and what is deliberately not scheduled |
-| [docs/conformance.md](docs/conformance.md) | conformance-harness adoption plan, baseline and CI job |
+| [docs/conformance.md](docs/conformance.md) | conformance-harness adoption plan, baseline and the gate that runs it |
 | [docs/security-review.md](docs/security-review.md) | the review record: threats, enforcement, tests, accepted risk |
 | [docs/adr/](docs/adr/) | architecture decision records |
 
@@ -607,15 +607,24 @@ denied, `5` budget/cancelled, `6` source error, `7` validation failure,
 
 ## Releasing
 
-Publishing to PyPI uses **Trusted Publishing** (OIDC) — no API token is stored
-in the repo. `.github/workflows/release.yml` builds the sdist + wheel and
-uploads it when a GitHub Release is published, or on a manual run (which
-defaults to TestPyPI for a dry run).
+Releases are built and published from a checkout on the maintainer's machine: there is no
+release workflow and no token stored in the repository. `tools/release.py` keeps the
+checks that matter — the tag must match `pyproject.toml`, the built artefacts must be the
+version the tag claims, and `twine check` must pass:
 
-One-time setup on PyPI — <https://pypi.org/manage/account/publishing/> — with
-project `querycleaner`, owner `adaptivemcp`, repository `qc`, workflow
-`release.yml`. After that, publishing a GitHub Release (`vX.Y.Z`) uploads to
-PyPI.
+```bash
+# 1. bump `version` in pyproject.toml, then re-lock (`uv.lock` records the version)
+uv lock
+# 2. commit, tag that commit (keep -m; tag.gpgSign opens an editor otherwise)
+git tag -m "querycleaner X.Y.Z" vX.Y.Z
+# 3. build and verify; nothing is uploaded yet
+uv run python tools/release.py --tag vX.Y.Z
+# 4. upload, with a PyPI token in the environment (never on the command line)
+UV_PUBLISH_TOKEN=pypi-... uv run python tools/release.py --tag vX.Y.Z --publish
+```
+
+`--publish --test` targets TestPyPI for a dry run. The token is read from
+`UV_PUBLISH_TOKEN`, so it stays out of the process list and shell history.
 
 ## License
 

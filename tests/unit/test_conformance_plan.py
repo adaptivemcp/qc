@@ -1,13 +1,15 @@
 """The conformance adoption plan must stay executable, not decorative.
 
-`docs/conformance.md` commits to a harness invocation, a baseline path and a CI job. The
-plan is only worth writing down if the pieces it names exist and still parse, so this
-checks:
+`docs/conformance.md` commits to a harness invocation, a baseline path and a blocking
+gate. The plan is only worth writing down if the pieces it names exist and still parse, so
+this checks:
 
 - the baseline file is where the plan says, and is valid in the harness's schema;
-- the plan's documented invocation names the harness and the baseline;
-- the CI snippet in the plan is real YAML with a step that runs the harness;
-- the pin is explicit (an unpinned `npx` is not reproducible evidence);
+- the documented invocation names the harness and the baseline;
+- the local verification plan (`tools/ci/plan.yml`) has a conformance job that runs the
+  script, and the script actually invokes the harness with the baseline;
+- the pin is explicit (an unpinned `npx` is not reproducible evidence) and identical in
+  the docs, the plan and the script;
 - the roadmap still points at the plan.
 """
 
@@ -22,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "docs" / "conformance.md"
 BASELINE = ROOT / "tools" / "conformance" / "conformance-baseline.yml"
 PROXY = ROOT / "tools" / "conformance" / "bearer_proxy.py"
+RUNNER = ROOT / "tools" / "conformance" / "run.sh"
+PLAN_YML = ROOT / "tools" / "ci" / "plan.yml"
 ROADMAP = ROOT / "docs" / "roadmap.md"
 
 HARNESS = "@modelcontextprotocol/conformance"
@@ -29,12 +33,6 @@ HARNESS = "@modelcontextprotocol/conformance"
 
 def _plan() -> str:
     return PLAN.read_text(encoding="utf-8")
-
-
-def _yaml_blocks(text: str) -> list[object]:
-    """Every fenced yaml block in the plan, parsed — a snippet that does not parse is a lie."""
-    blocks = re.findall(r"```yaml\n(.*?)```", text, re.DOTALL)
-    return [yaml.safe_load(block) for block in blocks]
 
 
 def test_the_baseline_exists_where_the_plan_says() -> None:
@@ -72,18 +70,27 @@ def test_the_harness_is_pinned_to_a_version() -> None:
     assert len(set(pins)) == 1, f"one pin, not {sorted(set(pins))}"
 
 
-def test_the_ci_snippet_is_real_yaml_with_a_conformance_step() -> None:
-    blocks = _yaml_blocks(_plan())
-    jobs = [block for block in blocks if isinstance(block, dict) and "conformance" in block]
+def test_the_local_plan_has_a_blocking_conformance_job() -> None:
+    """The documented gate must be the job that actually runs, not a snippet of one."""
+    plan = yaml.safe_load(PLAN_YML.read_text(encoding="utf-8"))
+    job = plan["jobs"]["conformance"]
 
-    assert jobs, "the plan must include a CI job snippet"
-    job = jobs[0]["conformance"]
-    steps = job["steps"]
-    assert isinstance(steps, list)
-    commands = [step.get("run", "") for step in steps if isinstance(step, dict) and "run" in step]
-    assert any(f"{HARNESS}" in command for command in commands)
-    # Advisory until the baseline is populated; a blocking job here would be red on day one.
-    assert any(isinstance(step, dict) and step.get("continue-on-error") is True for step in steps)
+    assert "checks" in job["needs"]
+    commands = [step["run"] for step in job["steps"] if "run" in step]
+    assert any("tools/conformance/run.sh" in command for command in commands)
+    # There is no advisory escape hatch in the local plan: a job either passes or the run
+    # fails. `allow_failure` exists only so a future change cannot quietly add one.
+    assert "allow_failure" not in job
+
+    script = RUNNER.read_text(encoding="utf-8")
+    assert HARNESS in script
+    assert "--expected-failures" in script
+    assert "tools/conformance/conformance-baseline.yml" in script
+
+    # One pin everywhere: the doc, the plan and the script must name the same harness, or
+    # the evidence was produced by a version nobody can reproduce.
+    pins = set(re.findall(rf"{re.escape(HARNESS)}@(\d+\.\d+\.\d+)", _plan() + script))
+    assert len(pins) == 1, f"one harness pin across docs and script, not {sorted(pins)}"
 
 
 def test_the_plan_names_the_proxy_that_exists() -> None:

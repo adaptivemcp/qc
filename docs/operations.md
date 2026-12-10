@@ -108,7 +108,7 @@ replaces). A unit case pins the string-audience shape.
 
 `tests/integration/test_oidc_deployment.py` keeps this rerunnable: it starts the server process
 against a provider from `QC_OIDC_*` env vars, mints both tokens, and asserts 200/401/401. Skipped
-unless those are set, so CI stays offline.
+unless those are set, so the suite stays offline.
 
 ### Validated against a real identity provider
 
@@ -307,7 +307,8 @@ through `load_report` and refuses a newer schema the same way.
 change what is *reported* without changing the artifact's shape, and both are recorded so
 a profile is reproducible across tool versions.
 
-Operational practice: `uv sync --locked` in CI; upgrade by bumping pins, running the full
+Operational practice: `uv sync --locked` before the verification run
+(`uv run python tools/ci/run.py`); upgrade by bumping pins, running the full
 suite, then reviewing artifact diffs (`qc profile diff`) before rolling forward.
 
 ### How `state.db` upgrades

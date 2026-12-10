@@ -1,12 +1,13 @@
-"""The documented server matrix must match the workflow that actually runs it.
+"""The documented server matrix must match the plan that actually runs it.
 
 A compatibility table is only worth its maintenance cost if it breaks when it goes
 stale. `docs/connectors.md#server-compatibility` names the images the live database
-tests use; the `integration-db` job in `.github/workflows/ci.yml` is the source of truth.
-This test fails on either kind of drift:
+tests use; the `integration-db` job in `tools/ci/plan.yml` is the source of truth, and
+`tools/ci/run.py` is what executes it on this machine (there is no hosted CI). This test
+fails on either kind of drift:
 
-- a server the workflow exercises but the table does not document, and
-- a server tag the table promises that the workflow never runs.
+- a server the plan exercises but the table does not document, and
+- a server tag the table promises that the plan never runs.
 """
 
 from __future__ import annotations
@@ -17,17 +18,23 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+PLAN = ROOT / "tools" / "ci" / "plan.yml"
 DOC = ROOT / "docs" / "connectors.md"
 
 #: Only the live database job; other jobs run against fixtures.
 JOB = "integration-db"
 
 
+def _job() -> dict[str, object]:
+    plan = yaml.safe_load(PLAN.read_text(encoding="utf-8"))
+    return plan["jobs"][JOB]
+
+
 def _services() -> dict[str, str]:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    job = workflow["jobs"][JOB]
-    return {name: service["image"] for name, service in job["services"].items()}
+    job = _job()
+    services = job["services"]
+    assert isinstance(services, dict)
+    return {name: service["image"] for name, service in services.items()}
 
 
 def _compatibility_section() -> str:
@@ -58,28 +65,46 @@ def test_no_documented_image_is_unexercised() -> None:
     for image in _documented_images() - exercised:
         raise AssertionError(
             f"docs/connectors.md claims `{image}` but {JOB} never runs it; either add the "
-            "service to the workflow or drop the claim"
+            "service to the plan or drop the claim"
         )
 
 
-def test_the_workflow_still_has_the_live_database_job() -> None:
+def test_the_plan_still_has_the_live_database_job() -> None:
     """A silent rename would make the two tests above vacuous."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    job = workflow["jobs"][JOB]
+    services = _job()["services"]
+    assert isinstance(services, dict)
 
-    services = job["services"]
     assert set(services) == {"postgres", "mysql"}
-    assert services["postgres"]["ports"] == ["5432:5432"]
-    assert services["mysql"]["ports"] == ["3306:3306"]
+    # The container port is the part that matters; the runner publishes it on an
+    # ephemeral host port so a local database on 5432 is not a conflict.
+    assert services["postgres"]["container_port"] == 5432
+    assert services["mysql"]["container_port"] == 3306
+    assert services["postgres"]["health"]
+    assert services["mysql"]["health"]
 
 
-def test_the_documented_dsn_variables_match_the_workflow() -> None:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    env = workflow["jobs"][JOB]["env"]
+def test_the_documented_dsn_variables_match_the_plan() -> None:
+    job = _job()
+    env = job["env"]
+    assert isinstance(env, dict)
     section = _compatibility_section()
 
     assert set(env) == {"QC_TEST_POSTGRES_DSN", "QC_TEST_MYSQL_DSN"}
-    for name in env:
-        # The contract suite's own docs name these; the matrix points at the same job.
-        assert name in (ROOT / "docs" / "connectors.md").read_text(encoding="utf-8")
+    for name, template in env.items():
+        # The DSN is wired to the service the runner started, not to a fixed port: a
+        # placeholder that the runner cannot fill would be a dead test.
+        service = re.search(r"\{(\w+)\}", str(template))
+        assert service, f"{name} has no {{service}} placeholder: {template}"
+        assert service.group(1) in job["services"]
+        assert name in DOC.read_text(encoding="utf-8")
     assert "integration-db" in section
+
+
+def test_the_runner_can_execute_the_plan() -> None:
+    """The plan is only a source of truth if something reads it."""
+    runner = ROOT / "tools" / "ci" / "run.py"
+
+    assert runner.is_file()
+    text = runner.read_text(encoding="utf-8")
+    assert "plan.yml" in text
+    assert "services" in text and "docker" in text

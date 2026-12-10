@@ -237,7 +237,7 @@ Rules for the bridge:
 
 ### 4.4 Technology choices
 
--   Python 3.12 or later, pinned and tested in CI.
+-   Python 3.12 or later, pinned and tested in the verification suite.
 -   `pyproject.toml` with a lockfile and reproducible builds.
 -   Typer for CLI.
 -   Official MCP Python SDK, pinned to a tested version.
@@ -1335,11 +1335,11 @@ effects. - Redact credentials and source values in diagnostics.
 
 ### 16.4 Integration tests
 
--   PostgreSQL and MySQL via disposable containers in CI.
+-   PostgreSQL and MySQL via disposable containers in the verification run.
 -   MaxCompute using a dedicated test project or mocked JDBC contract
     tests plus an opt-in live integration suite.
 -   Google Sheets and Lark Sheets using mocked HTTP responses for
-    routine CI and opt-in tenant-backed tests for release qualification.
+    routine suite runs and opt-in tenant-backed tests for release qualification.
 -   MCP stdio protocol integration with a reference client.
 -   MCP HTTP authentication, authorization, rate limits, and TLS
     configuration tests.
@@ -1369,7 +1369,7 @@ constraints.
 
 Measure query count, bytes read, runtime, memory, profile completeness,
 generation fidelity, and privacy warnings. Establish baseline budgets in
-CI and publish benchmark methodology.
+the verification run and publish benchmark methodology.
 
 ## 17. Milestones
 
@@ -1377,8 +1377,8 @@ CI and publish benchmark methodology.
 
 Deliver: - Repository structure and packaging. - Domain models and
 versioned schemas. - Configuration loader and policy engine. - Secret
-resolver abstraction. - Logging redaction. - CI, linting, type checks,
-and unit test harness. - Architecture decision records for connector and
+resolver abstraction. - Logging redaction. - A local verification plan,
+linting, type checks, and a unit test harness. - Architecture decision records for connector and
 MCP boundaries.
 
 Exit criteria: - Reproducible development setup. - No plaintext
@@ -1532,7 +1532,7 @@ The v1 release is acceptable when all of the following hold.
 ### Quality and operations
 
 -   [ ] Unit, property-based, connector, integration, and security tests
-    run in CI.
+    run in the verification plan.
 -   [ ] Logs and errors pass secret-leak tests.
 -   [ ] Temporary data is cleaned up after success, failure, and
     cancellation.
