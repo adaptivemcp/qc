@@ -264,6 +264,55 @@ class TestJourneyProfile:
         assert five_artifact["budget"]["max_rows"] == 5
         assert two_artifact["budget_usage"]["rows"] >= 2, two_artifact["budget_usage"]
 
+    def test_profile_query_budget_bounds_evidence_mid_run(self, project: Path) -> None:
+        """A positive query budget is enforced mid-run: probes stop at it, and say so.
+
+        The zero case aborts (pinned separately). With a positive budget the profile still
+        completes — but only with the probes that fit, and the rest are listed rather than
+        looking like a complete run.
+        """
+        run_qc(project, "policy", "grant", "strict-local", "demo", "--dataset", "people.jsonl")
+
+        control = json.loads(
+            run_qc(project, "profile", "run", "demo", "people.jsonl", "--json").stdout
+        )
+
+        def budgeted(queries: int) -> tuple[dict, dict]:
+            out = run_qc(
+                project,
+                "profile",
+                "run",
+                "demo",
+                "people.jsonl",
+                "--max-queries",
+                str(queries),
+                "--json",
+            )
+            payload = json.loads(out.stdout)
+            return payload, json.loads(Path(payload["path"]).read_text(encoding="utf-8"))
+
+        one, one_artifact = budgeted(1)
+        three, three_artifact = budgeted(3)
+
+        # The budget is a ceiling, and it binds: the default run uses far more probes.
+        assert one["queries_used"] <= 1, one
+        assert three["queries_used"] <= 3, three
+        assert three["queries_used"] < control["queries_used"], three
+        # A bigger budget lets it get further, which is what "enforced mid-run" means.
+        assert three["queries_used"] > one["queries_used"], (one, three)
+
+        # Probes that did not fit are named, not silently absent. (The count is not
+        # monotonic — a tighter budget can stop probing earlier, so fewer attempts are
+        # recorded — which is why the comparison is against the unbudgeted run.)
+        assert one["incomplete_checks"], one
+        assert three["incomplete_checks"], three
+        assert control["incomplete_checks"] == []
+
+        # The artifact records the budget it ran under, and the run reached it.
+        assert one_artifact["budget"]["max_queries"] == 1
+        assert three_artifact["budget"]["max_queries"] == 3
+        assert one_artifact["budget_usage"]["queries"] >= 1
+
     def test_profile_requires_policy_grant(self, project: Path) -> None:
         # deny-by-default: no grant yet
         proc = run_qc(project, "profile", "run", "demo", "people.jsonl", expect=4)
