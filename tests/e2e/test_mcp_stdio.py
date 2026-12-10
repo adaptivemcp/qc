@@ -455,6 +455,37 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_excluded_capabilities_return_unsupported_without_reading_the_source(
+        self, mcp_project: Path
+    ) -> None:
+        """`docs/mcp.md`: excluded capabilities "return UNSUPPORTED_CAPABILITY" with a reason."""
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            listed = {tool["name"] for tool in c.list_tools()}
+            for name, reason in [
+                ("execute_sql", "arbitrary SQL execution is not exposed in v1"),
+                ("get_raw_rows", "unrestricted raw rows are not exposed in v1"),
+                ("write_rows", "source writes are not exposed in v1"),
+            ]:
+                assert name not in listed  # excluded, not merely unhelpful
+                out = c.call(name, {"sql": "select * from people"})
+                assert out.get("error") == "UNSUPPORTED_CAPABILITY", out
+                assert f"tool '{name}' is not available" in out["message"]
+                assert reason in out["message"]
+                # The envelope carries no rows and no values.
+                assert out["data"] == {}
+                blob = json.dumps(out)
+                assert "alice@example.com" not in blob
+                assert "hello world" not in blob
+
+            # A typo is not an exclusion: stable NOT_FOUND instead of transport text.
+            typo = c.call("profile_datasets", {})
+            assert typo.get("error") == "NOT_FOUND", typo
+            assert "unknown tool: profile_datasets" in typo["message"]
+        finally:
+            c.close()
+
     def test_validation_errors_name_field_paths_not_values(self, mcp_project: Path) -> None:
         """`docs/mcp.md`: validation errors report field paths only, never input values."""
         secret = "alice@example.com-" + "x" * 120  # looks like a value, exceeds max_length

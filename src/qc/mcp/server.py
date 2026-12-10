@@ -156,6 +156,23 @@ def _auth_for(token: str, cfg: Any, any_http_url: Any, auth_settings: Any) -> tu
     )
 
 
+class _QCFastMCP(FastMCP):
+    """FastMCP that answers tool names it does not register with QC's own envelope.
+
+    Excluded capabilities (`execute_sql`, `get_raw_rows`, …) must not be advertised in
+    `tools/list`, so they are not registered — and the transport would then answer a probe
+    with its bare ``Unknown tool: execute_sql``. The per-capability explanation
+    (`docs/mcp.md`: "Requesting them returns `UNSUPPORTED_CAPABILITY`") never reached a
+    client. Routing unregistered names through the dispatcher yields the documented envelope
+    for exclusions and a stable `NOT_FOUND` for a typo, instead of transport text.
+    """
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        if name not in self._tool_manager._tools:
+            return _as_mcp_result(call_tool({}, name, arguments or {}))
+        return await super().call_tool(name, arguments)
+
+
 def _hide_validation_inputs() -> None:
     """Keep validation errors from echoing submitted values.
 
@@ -182,7 +199,7 @@ def build_server_http(runtime: Runtime, token: str, cfg: Any) -> Any:
     dispatch = build_dispatch(service)
 
     verifier, auth = _auth_for(token, cfg, AnyHttpUrl, AuthSettings)
-    server = FastMCP(
+    server = _QCFastMCP(
         name="qc",
         instructions=INSTRUCTIONS,
         token_verifier=verifier,
@@ -306,7 +323,7 @@ def build_server(runtime: Runtime, *, transport: str = "mcp-stdio") -> Any:
     _hide_validation_inputs()
     service = QCService(runtime, transport=transport)
     dispatch = build_dispatch(service)
-    server = FastMCP(name="qc", instructions=INSTRUCTIONS)
+    server = _QCFastMCP(name="qc", instructions=INSTRUCTIONS)
     for spec in TOOL_SPECS:
         _register(server, spec, dispatch)
     # Advisory adaptive policy, for hosts that read it (SEP-2133). Optional by
