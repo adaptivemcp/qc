@@ -71,7 +71,7 @@ previews and block export until reviewed (fail closed).
 | `keep` | pass through unchanged | only for approved non-sensitive fields |
 | `mask` | mask characters (`mask_char`, `mask_keep_prefix/suffix`) | structure-preserving |
 | `redact` | replace with `[REDACTED]` | value gone |
-| `generalize` | reduce precision (`generalize_format`) | `year`, `month`, `day`, `age_band_10`, `first_digit` |
+| `generalize` | reduce precision (`generalize_format`) | `year`, `month`, `day`, `age_band_10`, `first_digit`. `month`/`day` keep an ISO-shaped prefix and fall back to a coarser field, then to redaction, for anything that is not a date; an impossible band width (`age_band_0`) redacts instead of dividing by zero |
 | `tokenize` | keyed-HMAC pseudonym `tok_…` | **linkable, not anonymization**; key from `QC_TOKENIZATION_KEY` or ephemeral. The variable is read as bytes when it is all hex digits (even length, at least 32) and as a passphrase otherwise (at least 16 characters); an empty or too-short value is refused rather than silently falling back |
 | `synthetic` | generated replacement (preview emits a placeholder token; `generate run` produces real values) | format/distribution-aware |
 | `drop` | exclude the column | |

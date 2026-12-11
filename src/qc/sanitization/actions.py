@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 from typing import Any
 
 from qc.domain.enums import ColumnAction
@@ -144,6 +145,27 @@ def _mask(value: Any, policy: ColumnPolicy) -> Any:
     return "".join(chars)
 
 
+_ISO_PATTERNS: dict[str, re.Pattern[str]] = {
+    "year": re.compile(r"^\d{4}"),
+    "month": re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])"),
+    "day": re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"),
+}
+
+
+def _iso_prefix(value: str, fmt: str) -> str:
+    """The ISO prefix for `fmt`, falling back to a coarser field, else redaction."""
+    if not value:
+        # Empty in, empty out — redacting would invent a value that never existed (`first_digit`
+        # has the same rule).
+        return value
+    order = ["day", "month", "year"]
+    for candidate in order[order.index(fmt) :]:
+        match = _ISO_PATTERNS[candidate].match(value)
+        if match:
+            return match.group(0)
+    return REDACTED_MARKER
+
+
 def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
     if value is None:
         return None
@@ -152,12 +174,22 @@ def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
 
     if fmt == "year":
         return s[:4] if len(s) >= 4 and s[:4].isdigit() else REDACTED_MARKER
+    # Month and day keep only an ISO-shaped prefix. Truncating blindly returned short values
+    # *unchanged* (`month` on "30" was "30"), so a policy claiming to generalize emitted the
+    # original — and a timestamp like "2026-1-5 10:00" came out as "2026-1-5 1" for `day`.
+    # When the value is not a date, fall back to the coarser field (month -> year) and redact
+    # only when not even a year is recognisable.
     if fmt == "month":
-        return s[:7] if len(s) >= 7 else s[:4]
+        return _iso_prefix(s, "month")
     if fmt == "day":
-        return s[:10] if len(s) >= 10 else s
+        return _iso_prefix(s, "day")
     if fmt.startswith("age_band"):
-        width = int(fmt.rsplit("_", 1)[-1]) if fmt.rsplit("_", 1)[-1].isdigit() else 10
+        suffix = fmt.rsplit("_", 1)[-1]
+        width = int(suffix) if suffix.isdigit() else 10
+        if width <= 0:
+            # `age_band_0` divided by zero and crashed the export; an impossible band is not a
+            # generalization, so fall back to redaction like an unknown format.
+            return REDACTED_MARKER
         try:
             age = int(float(s))
             lo = (age // width) * width

@@ -151,7 +151,17 @@ class TestGeneralizeEdgeCases:
 
     @pytest.mark.parametrize(
         "fmt",
-        ["year", "month", "day", "first_digit", "age_band_10", "city", "unknown_format"],
+        [
+            "year",
+            "month",
+            "day",
+            "first_digit",
+            "age_band_10",
+            "age_band_0",
+            "age_band_00",
+            "city",
+            "unknown_format",
+        ],
     )
     @pytest.mark.parametrize("value", ["", "x", "7", "0000", None, "12345"])
     def test_generalize_never_raises(self, fmt: str, value: object) -> None:
@@ -162,6 +172,36 @@ class TestGeneralizeEdgeCases:
         policy = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format=fmt)
         out = transform_value(value, policy, column="c")  # must not raise
         assert out is None or isinstance(out, str)
+
+    @pytest.mark.parametrize("value", ["30", "7", "ABCD", "abcde", "2026-1-5"])
+    def test_month_and_day_never_return_a_non_date_unchanged(self, value: str) -> None:
+        # The branches used to truncate blindly: `month` on "30" returned "30", so a policy
+        # claiming to generalize emitted the original value; `day` on a timestamp truncated it
+        # to "2026-1-5 1".
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        for fmt in ("month", "day"):
+            policy = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format=fmt)
+            out = transform_value(value, policy, column="c")
+            assert out != value, (fmt, value, out)
+            assert out == "[REDACTED]" or (isinstance(out, str) and out[:4].isdigit())
+
+    def test_month_and_day_keep_iso_prefixes(self) -> None:
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        month = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="month")
+        day = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="day")
+
+        assert transform_value("2026-01-05", month, column="c") == "2026-01"
+        assert transform_value("2026-01-05T10:00:00", day, column="c") == "2026-01-05"
+        # A non-ISO date falls back to the coarser field, never to something invented.
+        assert transform_value("2026-1-5", day, column="c") == "2026"
+        # Empty stays empty: redacting would invent a marker where nothing existed.
+        assert transform_value("", month, column="c") == ""
 
     def test_first_digit_empty_stays_empty(self) -> None:
         """Empty in, empty out: redacting would invent a non-empty marker."""
