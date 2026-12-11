@@ -119,6 +119,62 @@ class TestRedaction:
 
 
 class TestLoggingRedaction:
+    def test_the_documented_log_fields_appear_where_documented(self) -> None:
+        """`docs/operations.md` lists the fields a log line may carry."""
+        import json
+        import logging
+
+        from qc.observability.logging import RedactingJsonFormatter, get_logger
+
+        fields = {
+            "operation_id": "corr_op",
+            "source_id": "src_1",
+            "dataset_id": "public.orders",
+            "job_id": "job_1",
+            "correlation_id": "corr_2",
+            "error_code": "POLICY_DENIED",
+        }
+        adapter = get_logger("qc.test.fields")
+        message, kwargs = adapter.process("tool denied", {"fields": fields})
+        record = logging.getLogger("qc.test.fields").makeRecord(
+            "qc.test.fields",
+            logging.WARNING,
+            "f.py",
+            1,
+            message,
+            (),
+            None,
+            extra=kwargs["extra"],
+        )
+
+        payload = json.loads(RedactingJsonFormatter().format(record))
+
+        # The four always-present fields.
+        assert payload["level"] == "WARNING"
+        assert payload["logger"] == "qc.test.fields"
+        assert payload["message"] == "tool denied"
+        assert isinstance(payload["ts"], str) and payload["ts"]
+        # …and each documented context field, under its own name.
+        for key, value in fields.items():
+            assert payload[key] == value, key
+
+        # The same fields passed directly as `extra=` (what a plain `logger.info(..., extra=…)`
+        # does) are surfaced by the formatter's own key list — the adapter path alone would
+        # not notice a key dropped from that list.
+        direct = logging.getLogger("qc.test.fields").makeRecord(
+            "qc.test.fields", logging.INFO, "f.py", 1, "direct", (), None, extra=dict(fields)
+        )
+        direct_payload = json.loads(RedactingJsonFormatter().format(direct))
+        for key, value in fields.items():
+            assert direct_payload[key] == value, key
+
+        # A field that was not set is omitted rather than serialized as null.
+        _, unset = adapter.process("no context", {"fields": {"error_code": None}})
+        bare = logging.getLogger("qc.test.fields").makeRecord(
+            "qc.test.fields", logging.INFO, "f.py", 1, "no context", (), None, extra=unset["extra"]
+        )
+        assert "error_code" not in json.loads(RedactingJsonFormatter().format(bare))
+
     def test_every_structured_field_of_a_log_line_is_redacted(self) -> None:
         """`docs/operations.md`: redaction applied to **every** field of the JSON line."""
         import json
