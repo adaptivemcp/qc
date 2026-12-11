@@ -74,8 +74,12 @@ Report fields: `constraint_violations` (hard), `approximated_properties`
 
 Observed null rates are reproduced with the seeded RNG (SPEC 9.2) and
 validated within tolerance. Empty-string, whitespace-only, zero, and
-false rates are tracked separately in the profile; categorical comparison
-keeps `__null__` / `__false__` / `__zero__` / `__empty__` distinct.
+false rates are tracked separately in the profile (`FalsyStats`). The
+categorical comparison treats every falsy group as one `__falsy__` bucket:
+the profile keeps them as keyed digests with no display, and the generator
+emits `null` for all of them, so a finer distinction could neither be
+compared nor produced. A *string* that merely looks nullish (`"null"`) is a
+real category and stays distinct.
 
 ## Privacy controls
 

@@ -177,10 +177,18 @@ def validate_generation(
             and col.distinct_count is not None
             and col.logical_type in _categorical_types
         ):
-            obs_counts = Counter({c.display or c.value_key: c.count for c in col.top_categories})
+            obs_counts: Counter[str] = Counter()
+            for c in col.top_categories:
+                # A falsy group has no display by design (the value must not be revealed), and
+                # its `value_key` is a digest no generated row can ever match. Comparing the
+                # digest against `__null__` scored a *faithful* 12/8 null split as TVD 0.4, so
+                # both sides compare falsy groups as one bucket — which is also all the
+                # generator can express: it emits `None` for every falsy group.
+                key = "__falsy__" if c.is_falsy_variant else (c.display or c.value_key)
+                obs_counts[key] += c.count
             obs_total_cat = sum(obs_counts.values()) or 1
             obs_dist = {k: v / obs_total_cat for k, v in obs_counts.items()}
-            gen_counts = Counter(_falsy_key(r.get(col.name)) for r in rows)
+            gen_counts = Counter(_category_label(r.get(col.name)) for r in rows)
             gen_total = sum(gen_counts.values()) or 1
             gen_dist = {k: v / gen_total for k, v in gen_counts.items()}
             # Compare over the union of keys, each side scoring 0 for a category it does not
@@ -234,14 +242,14 @@ def _key(v: Any) -> str:
     return f"{type(v).__name__}:{v}"
 
 
-def _falsy_key(v: Any) -> str:
-    """Preserve falsy distinctions in categorical comparison (SPEC 7.5)."""
-    if v is None:
-        return "__null__"
-    if v is False:
-        return "__false__"
-    if v == 0:
-        return "__zero__"
-    if v == "":
-        return "__empty__"
-    return str(v)
+def _category_label(v: Any) -> str:
+    """The label a *generated* category is compared under.
+
+    Falsy variants share one bucket, matching the observed side (see the TVD block) and what
+    the generator produces: a falsy group samples as `None` regardless of whether the source
+    held NULL, false, zero or the empty string. Anything else compares as its text, truncated
+    the same way the profile truncates a display value.
+    """
+    if v is None or isinstance(v, bool) or v == 0 or v == "":
+        return "__falsy__"
+    return str(v)[:64]

@@ -30,7 +30,20 @@ from qc.domain.models import (
 from qc.generation.validation import validate_generation
 
 
-def categorical_column(categories: dict[str, int], rows: int = 100) -> ColumnProfile:
+def categorical_column(
+    categories: dict[str, int], rows: int = 100, nulls: int = 0
+) -> ColumnProfile:
+    top = [
+        CategorySummary(value_key=name, display=name, count=count)
+        for name, count in categories.items()
+    ]
+    if nulls:
+        # A falsy group: no display by design, and a keyed digest as its `value_key`.
+        top.append(
+            CategorySummary(
+                value_key="v_0123456789abcdef", display=None, count=nulls, is_falsy_variant=True
+            )
+        )
     return ColumnProfile(
         column_id="t#plan",
         name="plan",
@@ -39,16 +52,15 @@ def categorical_column(categories: dict[str, int], rows: int = 100) -> ColumnPro
         logical_type=LogicalType.CATEGORICAL_STRING,
         type_confidence=Confidence.HIGH,
         nullable_declared=False,
-        row_count_seen=rows,
-        falsy=FalsyStats(null_count=0, null_measurement=Measurement.EXACT, empty_string_count=0),
-        distinct_count=len(categories),
-        top_categories=[
-            CategorySummary(value_key=name, display=name, count=count)
-            for name, count in categories.items()
-        ],
+        row_count_seen=rows + nulls,
+        falsy=FalsyStats(
+            null_count=nulls, null_measurement=Measurement.EXACT, empty_string_count=0
+        ),
+        distinct_count=len(categories) + (1 if nulls else 0),
+        top_categories=top,
         confidence=Confidence.HIGH,
         sampling_method=SamplingMethod.FIXTURE,
-        sample_size=rows,
+        sample_size=rows + nulls,
     )
 
 
@@ -143,21 +155,48 @@ def test_the_metric_compares_the_union_of_categories() -> None:
     assert tvd.hard is False
 
 
-def test_falsy_variants_get_distinct_comparison_buckets() -> None:
-    # docs/synthetic-data.md: null, false, zero and empty are "tracked separately" and the
-    # categorical comparison keeps `__null__`/`__false__`/`__zero__`/`__empty__` distinct.
-    from qc.generation.validation import _falsy_key
+def test_falsy_variants_share_one_comparison_bucket() -> None:
+    # docs/synthetic-data.md: null, false, zero and empty are tracked separately in the
+    # profile, but the categorical comparison uses one `__falsy__` bucket — the profile keeps
+    # them as keyed digests with no display, and the generator emits `None` for every one.
+    from qc.generation.validation import _category_label
 
     values = [None, False, 0, ""]
-    keys = [_falsy_key(value) for value in values]
+    labels = [_category_label(value) for value in values]
 
-    assert len(set(keys)) == 4
-    # None of them collapses into the value's own string form, or into the lookalike strings
-    # a source may contain as real data.
-    for value, key in zip(values, keys, strict=True):
-        assert key != str(value)
-    for lookalike in ("null", "false", "0", "None", "[]"):
-        assert lookalike not in keys
+    assert set(labels) == {"__falsy__"}
+    # A string that merely looks falsy is a real category, not a falsy variant.
+    assert _category_label("null") == "null"
+    assert _category_label("0") == "0"
+    assert _category_label("false") == "false"
+
+
+def test_a_faithful_split_with_nulls_scores_zero() -> None:
+    # 12 real values and 8 nulls, generated faithfully. The observed falsy category is a
+    # keyed digest; comparing it against the generator's `__null__` scored this split 0.4 and
+    # failed the 0.15 tolerance.
+    column = categorical_column({"a": 12}, rows=12, nulls=8)
+    profile = ProfileArtifact(
+        tool_version="test",
+        source_id="src",
+        source_fingerprint="fp",
+        schema_fingerprint="fp",
+        dataset=DatasetRef(source_id="src", name="t"),
+        dataset_schema=DatasetSchema(
+            dataset=DatasetRef(source_id="src", name="t"),
+            source_fingerprint="fp",
+            columns=[],
+        ),
+        columns=[column],
+        row_count=20,
+        row_count_measurement=Measurement.EXACT,
+    )
+    rows = [{"plan": "a"}] * 12 + [{"plan": None}] * 8
+
+    tvd = next(m for m in validate_generation(rows, profile) if m.name == "plan:categorical_tvd")
+
+    assert tvd.distance == 0.0
+    assert tvd.passed is True
 
 
 def test_a_null_is_not_the_string_category_null() -> None:
