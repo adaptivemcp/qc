@@ -195,6 +195,39 @@ class TestPolicyValidation:
         policy = parse_policy(text)
         assert policy.sources["s"].columns["c"].generalize_format == fmt
 
+    @pytest.mark.parametrize("marker", ["", "##", "***", "🔒🔒"])
+    def test_mask_char_must_be_one_character(self, marker: str) -> None:
+        # `mask` writes one character per position, so a multi-character marker changed the
+        # value's length instead of its content: "" deleted the masked middle, "##" doubled it.
+        from qc.domain.errors import InvalidArgumentsError
+
+        text = (
+            default_policy_yaml() + "\nsources:\n  s:\n    access: read\n    datasets: [t]\n"
+            "    columns:\n      c:\n        action: mask\n"
+            f"        mask_char: {marker!r}\n"
+        )
+        with pytest.raises(InvalidArgumentsError, match="mask_char"):
+            parse_policy(text)
+
+    @pytest.mark.parametrize("marker", ["*", "#", "x", "🔒"])
+    def test_one_character_mask_chars_still_load(self, marker: str) -> None:
+        text = (
+            default_policy_yaml() + "\nsources:\n  s:\n    access: read\n    datasets: [t]\n"
+            "    columns:\n      c:\n        action: mask\n"
+            f"        mask_char: {marker!r}\n"
+        )
+        policy = parse_policy(text)
+        assert policy.sources["s"].columns["c"].mask_char == marker
+
+    def test_a_mask_char_on_a_non_mask_column_is_ignored(self) -> None:
+        # `keep` never uses the marker, so rejecting it there would be noise.
+        text = (
+            default_policy_yaml() + "\nsources:\n  s:\n    access: read\n    datasets: [t]\n"
+            "    columns:\n      c:\n        action: keep\n        mask_char: '##'\n"
+        )
+        policy = parse_policy(text)
+        assert policy.sources["s"].columns["c"].mask_char == "##"
+
     def test_unknown_key_rejected(self) -> None:
         from qc.domain.errors import InvalidArgumentsError
 

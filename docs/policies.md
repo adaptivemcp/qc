@@ -69,7 +69,7 @@ previews and block export until reviewed (fail closed).
 | Action | Effect | Notes |
 |---|---|---|
 | `keep` | pass through unchanged | only for approved non-sensitive fields |
-| `mask` | mask characters (`mask_char`, `mask_keep_prefix/suffix`) | structure-preserving |
+| `mask` | mask characters (`mask_char`, `mask_keep_prefix/suffix`) | structure-preserving: one original character is replaced by one mask character, so `mask_char` must be exactly one character (a multi-character one is rejected when the policy is loaded). Windows that overlap or exceed the value keep at most one character on each side |
 | `redact` | replace with `[REDACTED]` | value gone |
 | `generalize` | reduce precision (`generalize_format`) | `year`, `month`, `day`, `age_band_10`, `first_digit`; an unknown format is rejected when the policy file is loaded. `month`/`day` keep an ISO-shaped prefix and fall back to a coarser field, then to redaction, for anything that is not a date; an impossible band width (`age_band_0`) is rejected at load and redacts in a hand-built policy |
 | `tokenize` | keyed-HMAC pseudonym `tok_…` | **linkable, not anonymization**; key from `QC_TOKENIZATION_KEY` or ephemeral. The variable is read as bytes when it is all hex digits (even length, at least 32) and as a passphrase otherwise (at least 16 characters); an empty or too-short value is refused rather than silently falling back |

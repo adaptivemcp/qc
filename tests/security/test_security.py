@@ -224,6 +224,48 @@ class TestGeneralizeEdgeCases:
         assert "987654" not in str(out)  # only the first digit survives
 
 
+class TestMaskEdgeCases:
+    """`mask` keeps the value's length and never re-emits it whole.
+
+    The prefix/suffix windows can overlap or exceed the value; the action then keeps at most
+    one character on each side. The policy loader rejects a marker that is not one character
+    (see `tests/unit/test_policy.py`) because the action replaces one position at a time.
+    """
+
+    @staticmethod
+    def _mask(value: object, **policy: object) -> object:
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        column = ColumnPolicy(action=ColumnAction.MASK, **policy)
+        return transform_value(value, column, column="c")
+
+    @pytest.mark.parametrize("value", ["abc", "abcdef", "4111111111111111"])
+    def test_overlapping_windows_never_reveal_the_value(self, value: str) -> None:
+        out = self._mask(value, mask_keep_prefix=99, mask_keep_suffix=99)
+        assert out != value
+        assert isinstance(out, str) and len(out) == len(value)
+        # The fallback keeps at most one character on each side, the rest is masked.
+        assert out[0] == value[0] and out[-1] == value[-1]
+        assert set(out[1:-1]) == {"*"}
+
+    def test_windows_covering_the_whole_short_value(self) -> None:
+        assert self._mask("ab", mask_keep_prefix=2) == "**"
+        assert self._mask("a", mask_keep_suffix=5) == "*"
+        assert self._mask("abc", mask_keep_prefix=3) == "a**"
+
+    def test_an_empty_value_stays_empty(self) -> None:
+        # Redacting would invent a marker where nothing existed (the `first_digit` rule).
+        assert self._mask("") == ""
+
+    def test_non_string_values_are_masked_as_text(self) -> None:
+        assert self._mask(1234567890, mask_keep_prefix=1, mask_keep_suffix=1) == "1********0"
+        assert self._mask(None) is None
+        out = self._mask(b"secret-bytes", mask_keep_prefix=1, mask_keep_suffix=1)
+        assert isinstance(out, str) and "secret" not in out
+
+
 class TestPathTraversal:
     def test_profile_ref_rejected(self) -> None:
         from qc.artifacts.profiles import artifact_path

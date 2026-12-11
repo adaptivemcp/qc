@@ -64,6 +64,7 @@ def _from_dict(data: dict[str, Any]) -> SanitizationPolicy:
                     f"invalid column policy for {src_name}.{col_name}: {exc}"
                 ) from exc
             _check_generalize_format(f"sources.{src_name}.columns.{col_name}", columns[col_name])
+            _check_mask_char(f"sources.{src_name}.columns.{col_name}", columns[col_name])
         datasets = body.get("datasets", []) or []
         if not isinstance(datasets, list):
             raise InvalidArgumentsError(f"sources.{src_name}.datasets must be a list")
@@ -117,6 +118,27 @@ def _check_generalize_format(where: str, column: ColumnPolicy) -> None:
     raise InvalidArgumentsError(
         f"{where}.generalize_format {fmt!r} is not a known format; use "
         f"{sorted(_GENERALIZE_FORMATS)} or 'age_band_<width>' with width >= 1"
+    )
+
+
+def _check_mask_char(where: str, column: ColumnPolicy) -> None:
+    """A mask character replaces exactly one character, so it must *be* one.
+
+    The action writes `chars[i] = mask_char` (and `mask_char * len(s)` for a fully masked
+    value), which assumes a single character. The file accepted anything, so the advertised
+    "structure-preserving" mask changed the value's length instead: `mask_char: ""` deleted the
+    masked middle (16-character card -> `"4111"`), and `mask_char: "##"` doubled it
+    (`"41########################11"`). A multi-character marker is a typo the load-time check
+    can name; hand-built policies keep the runtime's existing behaviour.
+    """
+    if column.action != ColumnAction.MASK:
+        return
+    marker = column.mask_char
+    if len(marker) == 1:
+        return
+    raise InvalidArgumentsError(
+        f"{where}.mask_char {marker!r} must be exactly one character (got {len(marker)}); "
+        "mask replaces one character at a time, which is what keeps the value's length"
     )
 
 
