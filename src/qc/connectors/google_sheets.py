@@ -20,6 +20,7 @@ from qc.connectors.base import (
     ProfileQueryResult,
     SampleRequest,
 )
+from qc.connectors.percentiles import nearest_rank
 from qc.connectors.resilience import RetryPolicy, TransientError, with_retry
 from qc.connectors.sheet_normalize import (
     SheetNormalization,
@@ -328,8 +329,8 @@ class GoogleSheetsConnector(BaseConnector):
                 data = {
                     "min": lengths[0],
                     "max": lengths[-1],
-                    "p50": lengths[len(lengths) // 2],
-                    "p90": lengths[int(len(lengths) * 0.9) - 1],
+                    "p50": nearest_rank(lengths, 0.5),
+                    "p90": nearest_rank(lengths, 0.9),
                     "row_count": len(values),
                 }
         elif kind == "full_scan_values":

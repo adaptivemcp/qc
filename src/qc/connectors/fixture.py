@@ -23,6 +23,7 @@ from qc.connectors.base import (
     ProfileQueryResult,
     SampleRequest,
 )
+from qc.connectors.percentiles import nearest_rank
 from qc.domain.enums import DatasetKind, LogicalType, Measurement
 from qc.domain.errors import NotFoundError, SourceError, UnsupportedError
 from qc.domain.models import (
@@ -289,8 +290,8 @@ class FixtureConnector(BaseConnector):
             data = {
                 "min": lengths[0],
                 "max": lengths[-1],
-                "p50": lengths[len(lengths) // 2],
-                "p90": lengths[int(len(lengths) * 0.9) - 1] if len(lengths) > 1 else lengths[0],
+                "p50": nearest_rank(lengths, 0.5),
+                "p90": nearest_rank(lengths, 0.9),
                 "row_count": len(rows),
             }
             return ProfileQueryResult(kind=kind, data=data, rows_returned=1)

@@ -96,6 +96,10 @@ a read-only account (`GRANT SELECT ON ...`), TLS via DSN.
 - `tinyint(1)` maps to boolean; other `tinyint` stays integer.
 - Sampling: `ORDER BY RAND()` for random (bounded by LIMIT); stable-key
   otherwise.
+- `length_stats` percentiles are nearest-rank `ceil(n*p)`: MySQL 8 has no
+  `percentile_cont`, so p50/p90 are read with `ORDER BY 1 LIMIT 1 OFFSET` at that
+  rank. SQLite, the fixture connector and both sheet connectors use the same
+  definition; PostgreSQL is the interpolated exception.
 
 ```bash
 export MY_DSN='mysql://readonly@db:3306/app?ssl_disabled=false'
@@ -141,9 +145,9 @@ A missing file is an error, never an implicitly created database.
   declared. Row counts come from an exact `count(*)` (a real scan, but
   bounded); `estimate_size` reports the file size in bytes and leaves the
   row count to the profiler.
-- **Percentiles are nearest-rank**, not interpolated: SQLite has no
-  `percentile_cont`, so `length_stats` uses `ceil(n*p)` via a window
-  function in a single scan. A p50 falling between two observed lengths can
+- **Percentiles are nearest-rank**, not interpolated (the shared definition in
+  `src/qc/connectors/percentiles.py`): SQLite has no `percentile_cont`, so
+  `length_stats` uses `ceil(n*p)` via a window function in a single scan. A p50 falling between two observed lengths can
   differ from PostgreSQL's interpolated value by one rank. `min`/`max` are
   exact. Needs SQLite ≥ 3.25.
 - **`PRAGMA` is not SQL and cannot be parameterized**, so it is confined to

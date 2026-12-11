@@ -18,6 +18,7 @@ from qc.connectors.base import (
     ProfileQueryResult,
     SampleRequest,
 )
+from qc.connectors.percentiles import nearest_rank_index
 from qc.connectors.resilience import RetryPolicy, with_retry
 from qc.connectors.sql_common import (
     assert_not_dangerous_sql,
@@ -425,13 +426,13 @@ class MySQLConnector(BaseConnector):
                         config,
                         f"SELECT CHAR_LENGTH({col_sql}) FROM {qual} "
                         f"WHERE {col_sql} IS NOT NULL{extra} ORDER BY 1 LIMIT 1 OFFSET %s",
-                        (*wparams, total // 2),
+                        (*wparams, nearest_rank_index(total, 0.5)),
                     )
                     p90_rows = await self._fetch(
                         config,
                         f"SELECT CHAR_LENGTH({col_sql}) FROM {qual} "
                         f"WHERE {col_sql} IS NOT NULL{extra} ORDER BY 1 LIMIT 1 OFFSET %s",
-                        (*wparams, int(total * 0.9)),
+                        (*wparams, nearest_rank_index(total, 0.9)),
                     )
                     if p50_rows:
                         data["p50"] = int(p50_rows[0][0])
