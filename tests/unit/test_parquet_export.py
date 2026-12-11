@@ -68,3 +68,47 @@ def test_a_mixed_column_falls_back_to_text_rather_than_guessing() -> None:
     table = rows_to_table([{"x": 1}, {"x": "two"}])
     assert table.schema.field("x").type == pa.string()
     assert table.column("x").to_pylist() == ["1", "two"]
+
+
+def test_a_positive_exponent_is_sized_from_its_integer_digits() -> None:
+    # `Decimal("1E+5")` has one digit but needs six integer digits; sizing from the digit
+    # count alone produced `decimal128(1, 0)`, which arrow rejected.
+    table = rows_to_table([{"d": Decimal("1E+5")}])
+    assert pa.types.is_decimal(table.schema.field("d").type)
+    assert table.column("d").to_pylist() == [Decimal("100000")]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        Decimal("1" * 39),  # more than decimal128's 38 digits
+        Decimal("1e-40"),  # more fractional places than decimal128 can hold
+        Decimal("NaN"),
+        Decimal("Infinity"),
+        Decimal("-Infinity"),
+    ],
+)
+def test_a_decimal_that_cannot_fit_falls_back_to_text(value: Decimal) -> None:
+    # Each of these used to raise ArrowInvalid and abort the whole export; the column is now
+    # text, which parses back to the same Decimal (the JSONL rule: a number only when one can
+    # represent it, otherwise a lossless string).
+    table = rows_to_table([{"d": value}])
+    assert table.schema.field("d").type == pa.string()
+    text = table.column("d").to_pylist()[0]
+    if value.is_finite():
+        assert Decimal(text) == value
+    else:
+        # NaN is not equal to itself; the text is the canonical spelling.
+        assert text == str(value)
+        assert not Decimal(text).is_finite()
+
+
+def test_one_unrepresentable_decimal_makes_the_whole_column_text() -> None:
+    # Decimal("1.5") fits and Decimal("1e-40") does not; guessing a type from the others
+    # would fail on the value, so the column is text and every value round-trips.
+    table = rows_to_table([{"d": Decimal("1.5")}, {"d": Decimal("1e-40")}])
+    assert table.schema.field("d").type == pa.string()
+    assert [Decimal(v) for v in table.column("d").to_pylist()] == [
+        Decimal("1.5"),
+        Decimal("1e-40"),
+    ]

@@ -6,6 +6,12 @@ rather than left to pyarrow's inference, so ``Decimal`` keeps its precision
 temporal types instead of strings — a Parquet reader then gets the same logical
 types the profiler already worked out, with no CSV/JSONL re-parsing.
 
+A ``Decimal`` column is ``decimal128`` only when **every** value fits: a value with
+more than 38 digits, a scale decimal128 cannot hold, a positive exponent that needs
+more integer digits than its digit count suggests (``1E+5``), or a non-finite value
+makes the column text, so the value round-trips as a string instead of aborting the
+export with an Arrow error.
+
 Requires ``pyarrow``: ``pip install 'querycleaner[parquet]'``.
 
 **Known limitation.** Types are mapped from the decoded values, not from the
@@ -35,18 +41,29 @@ def _pyarrow() -> Any:
     return pa
 
 
-def _decimal_type(values: Sequence[Decimal], pa: Any) -> Any:
-    """``decimal128`` wide enough for every value: precision from the widest
-    digit count + scale seen, so no value is truncated."""
+def _decimal_type(values: Sequence[Decimal], pa: Any) -> Any | None:
+    """``decimal128`` wide enough for every value, or ``None`` when one does not fit.
+
+    The width comes from the values' *written* form: ``Decimal("1E+5")`` has one digit but
+    needs six integer digits, while a 39-digit integer or a 40-place fraction cannot fit
+    ``decimal128`` at all. Sizing from the digit count alone produced a type arrow rejected
+    (``precision 6 does not fit``, ``Rescaling ... data loss``), aborting the whole export
+    instead of writing that column as text. A non-finite Decimal has no decimal128 form.
+    """
+    if any(not value.is_finite() for value in values):
+        return None
     scale = 0
-    digits = 1
+    integer_digits = 1
     for value in values:
-        exponent = value.as_tuple().exponent
-        if isinstance(exponent, int) and exponent < 0:
+        _, digits, exponent = value.as_tuple()
+        exponent = exponent if isinstance(exponent, int) else 0
+        integer_digits = max(integer_digits, len(digits) + exponent)
+        if exponent < 0:
             scale = max(scale, -exponent)
-        digits = max(digits, len(value.as_tuple().digits))
-    precision = min(38, max(1, digits + scale))
-    return pa.decimal128(precision, min(scale, precision))
+    precision = max(1, integer_digits) + scale
+    if precision > 38:
+        return None
+    return pa.decimal128(precision, scale)
 
 
 def _column_type(values: Sequence[Any], pa: Any) -> Any:
@@ -61,7 +78,8 @@ def _column_type(values: Sequence[Any], pa: Any) -> Any:
     if kinds <= {float, int}:
         return pa.float64()
     if kinds <= {Decimal}:
-        return _decimal_type([v for v in values if isinstance(v, Decimal)], pa)
+        decimal_type = _decimal_type([v for v in values if isinstance(v, Decimal)], pa)
+        return decimal_type if decimal_type is not None else pa.string()
     if kinds <= {datetime}:
         return pa.timestamp("us")
     if kinds <= {date}:
