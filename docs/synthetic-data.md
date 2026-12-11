@@ -68,7 +68,7 @@ single dataset's rows cannot establish a relationship. The `type_validity` toler
 
 Report fields: `constraint_violations` (hard), `approximated_properties`
 (soft), `preserved_properties`, `strategy_fallbacks`, `warnings`,
-`runtime`, `seed`. Reports never contain raw source values.
+`runtime_seconds`, `seed`. Reports never contain raw source values.
 
 ## Null and falsy behavior
 

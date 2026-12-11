@@ -591,6 +591,59 @@ class TestJourneyGenerate:
         # Still no hard failure: `--strict` is what turned this into failure 7.
         assert strict_report["constraint_violations"] == []
 
+    def test_the_report_names_its_fields_and_never_source_values(
+        self, project: Path, profile_id: str
+    ) -> None:
+        """`docs/synthetic-data.md`: the report's fields, and "never raw source values"."""
+        run_qc(project, "generate", "plan", profile_id, "--rows", "10", "--seed", "7", "--json")
+        plan_file = max(
+            (project / "reports").glob("*.plan.json"),
+            key=lambda path: path.stat().st_mtime,
+        )
+        out = project / "output" / "report-check.jsonl"
+        run = run_qc(project, "generate", "run", str(plan_file), "--output", str(out), "--json")
+        report = json.loads(run.stdout)["report"]
+
+        fields = (
+            "constraint_violations",
+            "approximated_properties",
+            "preserved_properties",
+            "strategy_fallbacks",
+            "warnings",
+            "runtime_seconds",
+            "seed",
+        )
+        for field in fields:
+            assert field in report, field
+        assert report["seed"] == 7
+        assert report["runtime_seconds"] >= 0
+        # Warnings always carry the anonymity caveat.
+        assert any("NOT anonymous" in warning for warning in report["warnings"])
+
+        # The report on disk is the same document, field for field.
+        report_file = max(
+            (project / "reports").glob("*.report.json"),
+            key=lambda path: path.stat().st_mtime,
+        )
+        on_disk = json.loads(report_file.read_text(encoding="utf-8"))
+        for field in fields:
+            assert field in on_disk, field
+
+        # No source value leaves with the report: the fixture's email, free text and
+        # zero-padded id must not appear anywhere in it.
+        blob = json.dumps(report)
+        for leaked in ("alice@example.com", "hello world", "00123"):
+            assert leaked not in blob, leaked
+        assert "alice@example.com" not in report_file.read_text(encoding="utf-8")
+
+        # The validation path builds the same report shape.
+        val = run_qc(project, "generate", "validate", str(out), "--profile", profile_id, "--json")
+        validated = json.loads(val.stdout)
+        for field in fields:
+            assert field in validated, field
+        for leaked in ("alice@example.com", "hello world", "00123"):
+            assert leaked not in json.dumps(validated), leaked
+
     def test_generation_is_byte_identical_for_the_same_seed(
         self, project: Path, profile_id: str
     ) -> None:
