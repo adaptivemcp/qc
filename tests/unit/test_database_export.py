@@ -123,6 +123,30 @@ def test_a_nested_jsonl_value_is_written_as_json_text(tmp_path: Path) -> None:
     assert all(isinstance(row["meta"], str) for row in rows)
 
 
+def test_a_literal_null_sentinel_round_trips_as_text(tmp_path: Path) -> None:
+    # `\N` is the documented null sentinel, so a real value with those two characters was written
+    # as the same bytes as a null cell and read back as NULL. The writer adds one leading
+    # backslash and the reader removes it, which keeps the family distinct at every depth.
+    from qc.exports.csv_writer import write_csv_rows
+
+    path = tmp_path / "out.csv"
+    rows = [
+        {
+            "kind": None,
+            "literal": "\\N",
+            "nested": "\\\\N",
+            "empty": "",
+            "ok": "x",
+        }
+    ]
+    write_csv_rows(path, rows)
+
+    assert path.read_text(encoding="utf-8").splitlines()[1] == "\\N,\\\\N,\\\\\\N,,x"
+    assert exports._read_rows(path) == [
+        {"kind": None, "literal": "\\N", "nested": "\\\\N", "empty": "", "ok": "x"}
+    ]
+
+
 def test_a_utf8_bom_is_not_part_of_the_first_column_name(tmp_path: Path) -> None:
     # Excel's "CSV UTF-8" starts the file with a BOM. Read as data, the first column became
     # `\ufeffid` — unlisted in the policy, so it was nulled and blocked the export.

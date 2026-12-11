@@ -336,7 +336,9 @@ def _write_manifest(
         "policy": policy,
         "blocked_columns": blocked,
         "null_encoding": (
-            "\\N marks null; empty string stays empty" if fmt == "csv" else "json null"
+            "\\N marks null; a literal \\N is written with one extra backslash; empty string stays empty"
+            if fmt == "csv"
+            else "json null"
         ),
         "decimal_encoding": (
             "csv:text" if fmt == "csv" else "json:number when exact round-trip else string"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from collections.abc import Iterable
 from decimal import Decimal
 from pathlib import Path
@@ -11,11 +12,22 @@ from typing import Any
 # Formula-injection prefixes for spreadsheet-facing CSV (SPEC 10.2)
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
+# The null sentinel, and the family of strings that would read back as it. A literal `\N` in the
+# data is indistinguishable from a null cell once written, so the writer adds one leading
+# backslash and the reader removes it: `\N` is null, `\\N` is the text `\N`, `\\\N` is `\\N`.
+_NULL_SENTINEL = "\\N"
+_SENTINEL_FAMILY = re.compile(r"\\+N")
+
+
+def escape_null_sentinel(text: str) -> str:
+    """One extra backslash on a value that would otherwise read back as the null sentinel."""
+    return "\\" + text if _SENTINEL_FAMILY.fullmatch(text) else text
+
 
 def csv_safe(value: Any, *, protect_formulas: bool = True) -> str:
     """Render a cell: explicit null encoding + optional formula escaping."""
     if value is None:
-        return "\\N"  # documented null sentinel (see manifest)
+        return _NULL_SENTINEL  # documented null sentinel (see manifest)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (dict, list)):
@@ -23,7 +35,7 @@ def csv_safe(value: Any, *, protect_formulas: bool = True) -> str:
 
         text = json.dumps(value, ensure_ascii=False, default=str)
     else:
-        text = str(value)
+        text = escape_null_sentinel(str(value))
     # A *number* is not a formula. Prefixing its sign turned every exported numeric column
     # into text (`-1.5` became `'-1.5`, which a spreadsheet shows literally). A string that
     # starts with `+`/`-` keeps the conservative treatment: it may be `-cmd|…`, not a number.
