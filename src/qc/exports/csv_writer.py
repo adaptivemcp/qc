@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Iterable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,11 @@ def csv_safe(value: Any, *, protect_formulas: bool = True) -> str:
         text = json.dumps(value, ensure_ascii=False, default=str)
     else:
         text = str(value)
-    if protect_formulas and text and text[0] in _FORMULA_PREFIXES:
+    # A *number* is not a formula. Prefixing its sign turned every exported numeric column
+    # into text (`-1.5` became `'-1.5`, which a spreadsheet shows literally). A string that
+    # starts with `+`/`-` keeps the conservative treatment: it may be `-cmd|…`, not a number.
+    numeric = isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+    if protect_formulas and text and text[0] in _FORMULA_PREFIXES and not numeric:
         return "'" + text
     return text
 

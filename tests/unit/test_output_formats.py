@@ -70,6 +70,30 @@ class TestCsvOptions:
         assert csv_safe(None) == "\\N"
         assert csv_safe("") == ""
 
+    def test_numbers_are_not_escaped(self) -> None:
+        # Escaping the sign turned exported numeric columns into text: a spreadsheet shows
+        # `'-1.5` literally, and the value is no longer a number.
+        from decimal import Decimal
+
+        assert csv_safe(-1) == "-1"
+        assert csv_safe(-1.5) == "-1.5"
+        assert csv_safe(Decimal("-2.5")) == "-2.5"
+        assert csv_safe(3) == "3"
+
+    def test_a_numeric_looking_string_is_still_escaped(self) -> None:
+        # The conservative rule stays for strings: `-cmd|…` is not a number, and QC cannot
+        # know which of the two a text cell is meant to be.
+        assert csv_safe("-1") == "'-1"
+        assert csv_safe("+1") == "'+1"
+        assert csv_safe("-cmd|calc") == "'-cmd|calc"
+
+    def test_a_written_file_keeps_negative_numbers_numeric(self, tmp_path: Path) -> None:
+        out = tmp_path / "numbers.csv"
+        write_csv_rows(out, [{"x": -1.5}, {"x": -2}])
+
+        lines = out.read_text(encoding="utf-8").splitlines()
+        assert lines[1:] == ["-1.5", "-2"]
+
 
 class TestNullPatterns:
     def test_counts_distinct_representations(self) -> None:
