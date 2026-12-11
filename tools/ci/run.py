@@ -36,11 +36,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = Path(__file__).with_name("plan.yml")
 PREFIX = "qc-ci"
-# A first-boot MySQL initialises InnoDB before it answers a ping, and on a busy machine that
-# has taken over 90 s (measured 2026-12-10, while a benchmark used the CPU). The timeout is
-# generous on purpose: it is not a performance assertion, it is a guard against hanging
-# forever — and a timeout prints the container's own log, so a real failure is still legible.
-HEALTH_TIMEOUT = 240
+# A first-boot MySQL initialises InnoDB before it answers a ping. That has taken over 90 s on a
+# busy machine (measured 2026-12-10, while a benchmark used the CPU) and it was still
+# initialising at the old 240 s deadline on 2026-12-11 — that run failed on the timeout and
+# passed on the retry, with no code change between them. The timeout is not a performance
+# assertion, it is a guard against hanging forever, and a timeout prints the container's own
+# log, so a real failure is still legible; 480 s keeps the guard without failing a cold start.
+HEALTH_TIMEOUT = 480
 
 
 class PlanError(Exception):
