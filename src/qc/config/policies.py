@@ -63,6 +63,7 @@ def _from_dict(data: dict[str, Any]) -> SanitizationPolicy:
                 raise InvalidArgumentsError(
                     f"invalid column policy for {src_name}.{col_name}: {exc}"
                 ) from exc
+            _check_generalize_format(f"sources.{src_name}.columns.{col_name}", columns[col_name])
         datasets = body.get("datasets", []) or []
         if not isinstance(datasets, list):
             raise InvalidArgumentsError(f"sources.{src_name}.datasets must be a list")
@@ -89,6 +90,34 @@ def _from_dict(data: dict[str, Any]) -> SanitizationPolicy:
         return SanitizationPolicy.model_validate({**data, "sources": sources, "budget": budget})
     except Exception as exc:
         raise InvalidArgumentsError(f"invalid policy: {exc}") from exc
+
+
+#: Formats `generalize` understands; `age_band_<width>` is checked separately.
+_GENERALIZE_FORMATS = frozenset({"year", "month", "day", "city", "first_digit"})
+
+
+def _check_generalize_format(where: str, column: ColumnPolicy) -> None:
+    """A generalize format must be one the action knows.
+
+    A typo used to load cleanly and redact every value at runtime — `generalize_format: mounth`
+    erased the column instead of generalizing it, and nothing said so. The runtime keeps its
+    fail-closed behaviour for hand-built policies; the file is checked when it is loaded.
+    """
+    if column.action != ColumnAction.GENERALIZE:
+        return
+    fmt = column.generalize_format
+    if fmt is None:
+        return  # the runtime falls back to redaction, which is documented
+    if fmt in _GENERALIZE_FORMATS:
+        return
+    if fmt.startswith("age_band_"):
+        suffix = fmt.rsplit("_", 1)[-1]
+        if suffix.isdigit() and int(suffix) > 0:
+            return
+    raise InvalidArgumentsError(
+        f"{where}.generalize_format {fmt!r} is not a known format; use "
+        f"{sorted(_GENERALIZE_FORMATS)} or 'age_band_<width>' with width >= 1"
+    )
 
 
 def parse_policy(text: str, *, fmt: str | None = None) -> SanitizationPolicy:

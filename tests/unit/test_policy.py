@@ -169,6 +169,32 @@ class TestPolicyValidation:
                 "    columns:\n      c:\n        action: explode\n"
             )
 
+    @pytest.mark.parametrize("fmt", ["mounth", "age_band_0", "age_band_", "YEAR", "age_band_-5"])
+    def test_unknown_generalize_format_rejected_at_load(self, fmt: str) -> None:
+        # A typo used to load cleanly and redact every value at runtime, silently erasing the
+        # column the operator meant to generalize.
+        from qc.domain.errors import InvalidArgumentsError
+
+        text = (
+            default_policy_yaml() + "\nsources:\n  s:\n    access: read\n    datasets: [t]\n"
+            "    columns:\n      c:\n        action: generalize\n"
+            f"        generalize_format: {fmt!r}\n"
+        )
+        with pytest.raises(InvalidArgumentsError, match="generalize_format"):
+            parse_policy(text)
+
+    @pytest.mark.parametrize(
+        "fmt", ["year", "month", "day", "city", "first_digit", "age_band_10", "age_band_1"]
+    )
+    def test_known_generalize_formats_still_load(self, fmt: str) -> None:
+        text = (
+            default_policy_yaml() + "\nsources:\n  s:\n    access: read\n    datasets: [t]\n"
+            "    columns:\n      c:\n        action: generalize\n"
+            f"        generalize_format: {fmt!r}\n"
+        )
+        policy = parse_policy(text)
+        assert policy.sources["s"].columns["c"].generalize_format == fmt
+
     def test_unknown_key_rejected(self) -> None:
         from qc.domain.errors import InvalidArgumentsError
 
