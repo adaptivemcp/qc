@@ -785,6 +785,26 @@ class TestJourneyGenerate:
         assert "POLICY_DENIED" in proc.stderr
 
 
+class TestProfileBudgets:
+    def test_negative_sample_size_is_a_usage_error(self, project: Path) -> None:
+        # `-5` used to disable sampling silently and then record `sample_size = -5` in the
+        # artifact. A sample size is a count, and typer now refuses it before anything runs.
+        proc = run_qc(
+            project, "profile", "run", "demo", "people.jsonl", "--sample-size", "-5", expect=2
+        )
+        assert "sample-size" in proc.stderr.lower()
+
+    def test_zero_sample_size_still_runs_aggregates_only(self, project: Path) -> None:
+        # The refusal must not take away "do not sample": the record says so instead.
+        run_qc(project, "policy", "grant", "strict-local", "demo", "--dataset", "people.jsonl")
+        out = run_qc(
+            project, "profile", "run", "demo", "people.jsonl", "--sample-size", "0", "--json"
+        )
+        artifact = json.loads(Path(json.loads(out.stdout)["path"]).read_text())
+        assert artifact["profile_config"]["sample_size"] == 0
+        assert artifact["representativeness"]["sampled_rows"] == 0
+
+
 class TestGlobalFlags:
     def test_version_json(self, project: Path) -> None:
         out = run_qc(project, "version")

@@ -132,6 +132,16 @@ class Profiler:
         actor: str = "local",
         transport: str = "cli",
     ) -> ProfileResult:
+        # A negative sample size is not a smaller sample: `sample_size > 0` is what turns
+        # sampling on, so `-5` silently produced an aggregates-only profile and then recorded
+        # `profile_config.sample_size = -5` — a number the artifact cannot honour. Zero stays
+        # legal: it is a real request for "aggregates only", and the record says so.
+        if settings.sample_size < 0:
+            raise InvalidArgumentsError(
+                "sample_size must be zero or more",
+                detail={"sample_size": str(settings.sample_size)},
+            )
+
         started = self._now()
         ctx = DecisionContext(
             source=source.name,

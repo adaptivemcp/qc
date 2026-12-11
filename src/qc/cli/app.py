@@ -432,7 +432,7 @@ def profile_run(
     max_cost: float | None = typer.Option(
         None, "--max-cost", help="Provider cost budget (0 = none)"
     ),
-    sample_size: int = typer.Option(1000, "--sample-size"),
+    sample_size: int = typer.Option(1000, "--sample-size", min=0),
     columns: Annotated[
         list[str], typer.Option("--column", "--columns", help="Restrict to column (repeatable)")
     ] = [],
