@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build, verify and (optionally) publish the distribution — from this machine.
 
-There is no release workflow: a hosted runner was the only thing that could publish, which
-made the release path depend on a service this repository does not use. The safety
-properties the workflow had are kept here instead:
+Publishing has two paths. `.github/workflows/release.yml` runs on a `v*` tag and uploads
+through PyPI trusted publishing (GitHub OIDC — no token stored anywhere); this script is
+the build/verify half it runs, and the whole path on a machine without Actions, where
+`UV_PUBLISH_TOKEN` supplies the credential. The safety properties are the same on both:
 
 * the tag and `pyproject.toml` must agree, so a mis-tagged release fails before building;
 * the built artefact names must match the version, so a stale `dist/` cannot be uploaded;

@@ -607,19 +607,31 @@ denied, `5` budget/cancelled, `6` source error, `7` validation failure,
 
 ## Releasing
 
-Releases are built and published from a checkout on the maintainer's machine: there is no
-release workflow and no token stored in the repository. `tools/release.py` keeps the
-checks that matter — the tag must match `pyproject.toml`, the built artefacts must be the
-version the tag claims, and `twine check` must pass:
+Two paths, the same guarantees: the tag must match `pyproject.toml`, the built artefacts
+must be the version the tag claims, and `twine check` must pass. Every **gate** still runs
+locally (`uv run python tools/ci/run.py`); the release workflow only re-checks the cheap
+jobs and uploads.
+
+**Tagged release (no token).** Push a `vX.Y.Z` tag on the commit that bumps
+`pyproject.toml`; `.github/workflows/release.yml` runs the checks, builds and verifies with
+`tools/release.py`, then uploads through PyPI **trusted publishing**: GitHub's OIDC
+identity is the credential, so there is no token, no OTP and no click. The PyPI trusted
+publisher must name the workflow `release.yml` (and an environment only if one is
+configured on both sides).
 
 ```bash
-# 1. bump `version` in pyproject.toml, then re-lock (`uv.lock` records the version)
+# bump `version` in pyproject.toml, re-lock, then commit and tag that commit
 uv lock
-# 2. commit, tag that commit (keep -m; tag.gpgSign opens an editor otherwise)
+git commit -am "release: querycleaner X.Y.Z"
 git tag -m "querycleaner X.Y.Z" vX.Y.Z
-# 3. build and verify; nothing is uploaded yet
-uv run python tools/release.py --tag vX.Y.Z
-# 4. upload, with a PyPI token in the environment (never on the command line)
+git push origin main vX.Y.Z
+```
+
+**Local upload (fallback).** On a machine that cannot use Actions, the same script uploads
+with a project-scoped token in the environment:
+
+```bash
+uv run python tools/release.py --tag vX.Y.Z          # build + verify only
 UV_PUBLISH_TOKEN=pypi-... uv run python tools/release.py --tag vX.Y.Z --publish
 ```
 

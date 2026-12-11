@@ -1,0 +1,41 @@
+# Publish a release to PyPI when a version tag is pushed.
+#
+# This is the one hosted step in this repository, by owner decision: PyPI's trusted
+# publishing uses GitHub's OIDC identity, so the upload needs no token, no OTP and no
+# secret stored here. Every *gate* still runs locally (`tools/ci/run.py`); this workflow
+# only re-checks the cheap jobs and uploads the artefacts the tag claims.
+#
+# The PyPI trusted publisher must name this workflow exactly:
+#   owner: adaptivemcp   repository: qc   workflow: release.yml
+# and an environment only if one is configured on both sides (none by default).
+name: release
+
+"on":
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the OIDC token PyPI exchanges for an upload
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # `tools/release.py` refuses a tag that does not point at HEAD.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Checks (lint, types, unit/property/security, no-service contracts)
+        run: uv run python tools/ci/run.py checks
+      - name: Build and verify (tag must match pyproject)
+        run: uv run python tools/release.py --tag "$GITHUB_REF_NAME"
+      - name: Publish to PyPI (trusted publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

@@ -1,8 +1,10 @@
 # The verification plan — what "green" means for this repository.
 #
-# GitHub Actions is deliberately not used here: every gate runs on the maintainer's
-# machine, so there is no hosted runner to configure, bill, or drift. This file is the
-# single source of truth, and `tools/ci/run.py` executes it:
+# No gate runs on GitHub Actions: every gate runs on the maintainer's machine, so there is
+# no hosted runner to configure, bill, or drift. This file is the single source of truth,
+# and `tools/ci/run.py` executes it. (The one hosted step is the release workflow in
+# `.github/workflows/release.yml`, which re-runs the `checks` job and publishes an
+# already-gated tag; it is not part of this plan.)
 #
 #   uv run python tools/ci/run.py                  # every job
 #   uv run python tools/ci/run.py checks e2e       # named jobs, in dependency order
