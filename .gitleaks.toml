@@ -1,0 +1,12 @@
+# .gitleaks.toml — keep the default ruleset, suppress only known non-secrets.
+#
+# The redaction tests need a syntactically valid JWT; this is the public
+# jwt.io playground example token (sub=1234567890), not a credential.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "jwt.io sample token used as a redaction test fixture"
+condition = "AND"
+paths = ['''tests/.*/test_security\.py$''']
+regexes = ['''eyJhbGciOiJIUzI1NiJ9''']
