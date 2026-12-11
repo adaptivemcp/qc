@@ -173,7 +173,12 @@ def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
     s = str(value)
 
     if fmt == "year":
-        return s[:4] if len(s) >= 4 and s[:4].isdigit() else REDACTED_MARKER
+        prefix = s[:4]
+        # Python's `isdigit()` accepts Unicode digits (`²⁰²⁶`), which are not a year: they were
+        # returned unchanged, so the policy emitted a value it never generalized.
+        if len(prefix) == 4 and prefix.isascii() and prefix.isdigit():
+            return prefix
+        return REDACTED_MARKER
     # Month and day keep only an ISO-shaped prefix. Truncating blindly returned short values
     # *unchanged* (`month` on "30" was "30"), so a policy claiming to generalize emitted the
     # original — and a timestamp like "2026-1-5 10:00" came out as "2026-1-5 1" for `day`.
@@ -195,6 +200,11 @@ def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
             lo = (age // width) * width
             return f"{lo}-{lo + width - 1}"
         except ValueError:
+            # `nan` and non-numeric text: no integer value to band.
+            return REDACTED_MARKER
+        except OverflowError:
+            # `1e400`, `inf`, `Infinity`: a valid float with no integer value. This used to
+            # abort the whole export; an unbounded age is not a generalization.
             return REDACTED_MARKER
     if fmt == "city":
         return REDACTED_MARKER  # generalization needs a lookup; fail closed

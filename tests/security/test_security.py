@@ -163,7 +163,7 @@ class TestGeneralizeEdgeCases:
             "unknown_format",
         ],
     )
-    @pytest.mark.parametrize("value", ["", "x", "7", "0000", None, "12345"])
+    @pytest.mark.parametrize("value", ["", "x", "7", "0000", None, "12345", "1e400", "inf", "²⁰²⁶"])
     def test_generalize_never_raises(self, fmt: str, value: object) -> None:
         from qc.domain.enums import ColumnAction
         from qc.domain.models import ColumnPolicy
@@ -187,6 +187,35 @@ class TestGeneralizeEdgeCases:
             out = transform_value(value, policy, column="c")
             assert out != value, (fmt, value, out)
             assert out == "[REDACTED]" or (isinstance(out, str) and out[:4].isdigit())
+
+    def test_year_accepts_only_ascii_digits(self) -> None:
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        policy = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="year")
+        assert transform_value("2026-01-05", policy, column="c") == "2026"
+        assert transform_value("20260105", policy, column="c") == "2026"
+        # `isdigit()` also accepts superscript and other Unicode digits, which are not a year:
+        # the value was returned unchanged instead of generalized.
+        assert transform_value("²⁰²⁶", policy, column="c") == "[REDACTED]"
+
+    @pytest.mark.parametrize("value", ["1e400", "1e999", "inf", "Infinity", "-inf"])
+    def test_age_band_redacts_non_finite_values(self, value: str) -> None:
+        # `int(float(s))` raised OverflowError for an infinity (NaN raises ValueError, which
+        # was caught), aborting the whole export on a single such cell.
+        from decimal import Decimal
+
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        policy = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="age_band_10")
+        assert transform_value(value, policy, column="c") == "[REDACTED]"
+        assert transform_value(Decimal("1E+400"), policy, column="c") == "[REDACTED]"
+        assert transform_value(float("inf"), policy, column="c") == "[REDACTED]"
+        # A finite age still bands.
+        assert transform_value("45", policy, column="c") == "40-49"
 
     def test_month_and_day_keep_iso_prefixes(self) -> None:
         from qc.domain.enums import ColumnAction
