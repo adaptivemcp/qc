@@ -1,6 +1,6 @@
 # Security review record
 
-**Reviewed:** 2026-12-12 · **Version:** 0.2.33 · **Scope:** the whole shipped surface —
+**Reviewed:** 2026-12-12 · **Version:** 0.2.34 · **Scope:** the whole shipped surface —
 connectors, policy engine, profiling/generation, MCP transports, CLI, artifacts, state.
 
 This is the *record* of a review, not a second copy of [`SECURITY.md`](../SECURITY.md).
