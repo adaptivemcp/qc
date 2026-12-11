@@ -193,8 +193,11 @@ decimal handling relied on `default=str` with no policy.
 `--protect-formulas/--no-protect-formulas`, `--columns`. New
 `qc/exports/jsonl.py` serializes `Decimal` as a JSON number only when it
 round-trips exactly, otherwise as a lossless string; bytes are base64;
-field order is stable. Manifests record the CSV options and the decimal
-encoding policy.
+field order is stable. Non-finite values (`NaN`, `Infinity`, `-Infinity`)
+are emitted as those canonical strings — JSON has no number for them, bare
+tokens are not valid JSON, and `Decimal("Infinity")` used to raise
+`OverflowError`. Manifests record the CSV options and the decimal encoding
+policy.
 
 **Tests.** `tests/unit/test_output_formats.py`.
 

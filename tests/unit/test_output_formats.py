@@ -95,6 +95,44 @@ class TestCsvOptions:
         assert lines[1:] == ["-1.5", "-2"]
 
 
+class TestNonFiniteSerialization:
+    """JSON has no NaN or Infinity, so the writer must not emit the bare tokens."""
+
+    @staticmethod
+    def _strict(text: str) -> object:
+        def reject(token: str) -> None:
+            raise ValueError(f"non-standard JSON token {token}")
+
+        import json
+
+        return json.loads(text, parse_constant=reject)
+
+    def test_float_nan_and_infinity_become_canonical_strings(self) -> None:
+        for value, expected in [
+            (float("nan"), "NaN"),
+            (float("inf"), "Infinity"),
+            (float("-inf"), "-Infinity"),
+        ]:
+            line = to_json_line({"x": value})
+            # A strict parser rejects `NaN`/`Infinity`; a quoted string is valid JSON.
+            assert self._strict(line) == {"x": expected}
+
+    def test_decimal_infinity_does_not_crash(self) -> None:
+        # `int(Decimal("Infinity"))` raised OverflowError before the finite check.
+        from decimal import Decimal
+
+        assert self._strict(to_json_line({"x": Decimal("Infinity")})) == {"x": "Infinity"}
+        assert self._strict(to_json_line({"x": Decimal("-Infinity")})) == {"x": "-Infinity"}
+        assert self._strict(to_json_line({"x": Decimal("NaN")})) == {"x": "NaN"}
+
+    def test_finite_values_are_unchanged(self) -> None:
+        from decimal import Decimal
+
+        assert self._strict(to_json_line({"x": Decimal("1.5")})) == {"x": 1.5}
+        assert self._strict(to_json_line({"x": 3})) == {"x": 3}
+        assert self._strict(to_json_line({"x": [float("nan")]})) == {"x": ["NaN"]}
+
+
 class TestNullPatterns:
     def test_counts_distinct_representations(self) -> None:
         rows = [

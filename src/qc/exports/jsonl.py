@@ -9,15 +9,35 @@ only when they round-trip exactly; otherwise they are emitted as strings
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 
+def _non_finite(value: Decimal | float) -> str:
+    """JSON has no NaN or Infinity: emit the canonical text, never a bare token.
+
+    ``json.dumps`` writes ``NaN``/``Infinity`` unquoted, which is not JSON (RFC 8259) and is
+    rejected by every strict parser — and a profile tracks NaN counts, so the values are
+    expected input. ``Decimal("Infinity")`` was worse: the integral branch called
+    ``int(Infinity)`` and raised ``OverflowError``.
+    """
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
+    if value.is_nan():
+        return "NaN"
+    return "-Infinity" if value.is_signed() else "Infinity"
+
+
 def json_scalar(value: Any) -> Any:
     """Convert a decoded value to something ``json.dumps`` can emit safely."""
     if isinstance(value, Decimal):
+        if not value.is_finite():
+            return _non_finite(value)
         # exact integer -> JSON number
         if value == value.to_integral_value():
             return int(value)
@@ -37,6 +57,8 @@ def json_scalar(value: Any) -> Any:
         return {str(k): json_scalar(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [json_scalar(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return _non_finite(value)
     return value
 
 
