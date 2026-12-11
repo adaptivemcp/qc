@@ -114,9 +114,9 @@ def test_generated_categories_are_the_surviving_ones_and_never_an_other_bucket(
     assert "__other__" not in values
 
 
-def test_the_metric_folds_unexpected_categories_into_other() -> None:
+def test_the_metric_compares_the_union_of_categories() -> None:
     # Observed: one category. Generated: the profile's category plus a value outside it.
-    # The TVD metric compares them with `__other__`; generation itself never emits it.
+    # The metric compares the union, so the invented category counts as a mismatch.
     column = categorical_column({"a": 10})
     profile = ProfileArtifact(
         tool_version="test",
@@ -137,7 +137,52 @@ def test_the_metric_folds_unexpected_categories_into_other() -> None:
     metrics = validate_generation([{"plan": "a"}, {"plan": "b"}], profile)
 
     tvd = next(metric for metric in metrics if metric.name == "plan:categorical_tvd")
-    # obs {a: 1, other: 0}, gen {a: 0.5, b folded into other: 0.5}
+    # obs {a: 1, b: 0}, gen {a: 0.5, b: 0.5}
     # → 0.5 * (|1 - 0.5| + |0 - 0.5|) = 0.5
     assert tvd.distance == 0.5
     assert tvd.hard is False
+
+
+def test_falsy_variants_get_distinct_comparison_buckets() -> None:
+    # docs/synthetic-data.md: null, false, zero and empty are "tracked separately" and the
+    # categorical comparison keeps `__null__`/`__false__`/`__zero__`/`__empty__` distinct.
+    from qc.generation.validation import _falsy_key
+
+    values = [None, False, 0, ""]
+    keys = [_falsy_key(value) for value in values]
+
+    assert len(set(keys)) == 4
+    # None of them collapses into the value's own string form, or into the lookalike strings
+    # a source may contain as real data.
+    for value, key in zip(values, keys, strict=True):
+        assert key != str(value)
+    for lookalike in ("null", "false", "0", "None", "[]"):
+        assert lookalike not in keys
+
+
+def test_a_null_is_not_the_string_category_null() -> None:
+    # A source may legitimately contain the *string* "null"; a real NULL must not fold into
+    # it. Observed: the string. Generated: only nulls. The two distributions are disjoint, so
+    # the metric reports the full distance rather than a perfect match.
+    column = categorical_column({"null": 10})
+    profile = ProfileArtifact(
+        tool_version="test",
+        source_id="src",
+        source_fingerprint="fp",
+        schema_fingerprint="fp",
+        dataset=DatasetRef(source_id="src", name="t"),
+        dataset_schema=DatasetSchema(
+            dataset=DatasetRef(source_id="src", name="t"),
+            source_fingerprint="fp",
+            columns=[],
+        ),
+        columns=[column],
+        row_count=10,
+        row_count_measurement=Measurement.EXACT,
+    )
+
+    metrics = validate_generation([{"plan": None}, {"plan": None}], profile)
+
+    tvd = next(metric for metric in metrics if metric.name == "plan:categorical_tvd")
+    # obs {"null": 1}, gen {"__null__": 1}: disjoint, so the distance is the maximum.
+    assert tvd.distance == 1.0

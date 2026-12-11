@@ -60,7 +60,7 @@ Metrics distinguish **hard constraints** from **soft tolerances**:
 | `uniqueness` | hard, key-like columns only, when the profile says exact-unique | ≥0.99 |
 | `null_rate` drift | soft | ±0.05 |
 | numeric `range` out-of-bounds rate | soft | ≤0.10 |
-| `categorical_tvd` (total variation, rare groups folded into `__other__`) | soft | ≤0.15 |
+| `categorical_tvd` (total variation over the union of observed and generated categories) | soft | ≤0.15 |
 
 There is no referential-integrity or length-distance metric: generation is per dataset, and a
 single dataset's rows cannot establish a relationship. The `type_validity` tolerance is the
@@ -81,8 +81,9 @@ keeps `__null__` / `__false__` / `__zero__` / `__empty__` distinct.
 
 - Rare categories below `rare_category_min` are suppressed at profile
   time and never reach the generator: generated values come only from the
-  surviving categories. The fidelity metric folds any category outside the
-  observed set into an `__other__` bucket, so the tail is *measured*, not emitted.
+  surviving categories. The fidelity metric compares the union of observed and
+  generated categories, so a category that appears only on one side counts as a
+  mismatch — the tail is *measured*, not emitted.
 - Whole source rows are never used as generation shortcuts.
 - Free text defaults to redaction (`[synthetic free text]`); values are
   never sent to an LLM.

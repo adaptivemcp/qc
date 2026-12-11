@@ -183,17 +183,14 @@ def validate_generation(
             gen_counts = Counter(_falsy_key(r.get(col.name)) for r in rows)
             gen_total = sum(gen_counts.values()) or 1
             gen_dist = {k: v / gen_total for k, v in gen_counts.items()}
-            # only compare overlapping keys + an OTHER bucket
-            obs_keys = set(obs_dist)
-            gen_keys = set(gen_dist)
-            shared = obs_keys & gen_keys
-            obs_shared = {k: obs_dist[k] for k in shared}
-            gen_shared = {k: gen_dist.get(k, 0.0) for k in shared}
-            obs_other = 1.0 - sum(obs_shared.values())
-            gen_other = 1.0 - sum(gen_shared.values())
-            obs_shared["__other__"] = obs_other
-            gen_shared["__other__"] = gen_other
-            tvd = round(_total_variation(obs_shared, gen_shared), 4)
+            # Compare over the union of keys, each side scoring 0 for a category it does not
+            # have. Folding both unmatched tails into one `__other__` bucket made two
+            # *disjoint* distributions identical (each side is 100% "other"), so a generator
+            # that invented its own categories reported a perfect match.
+            keys = set(obs_dist) | set(gen_dist)
+            observed_side = {key: obs_dist.get(key, 0.0) for key in keys}
+            generated_side = {key: gen_dist.get(key, 0.0) for key in keys}
+            tvd = round(_total_variation(observed_side, generated_side), 4)
             metrics.append(
                 FidelityMetric(
                     name=f"{col.name}:categorical_tvd",
@@ -206,7 +203,6 @@ def validate_generation(
                     hard=False,
                 )
             )
-            del gen_keys
 
     return metrics
 
