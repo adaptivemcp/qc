@@ -190,7 +190,9 @@ whitespace-only, string-null, literal N/A) — aggregate only, no values.
 decimal handling relied on `default=str` with no policy.
 
 **Fix.** `sanitize export` gained `--delimiter`, `--header/--no-header`,
-`--protect-formulas/--no-protect-formulas`, `--columns`. New
+`--protect-formulas/--no-protect-formulas`, `--columns`. Formula protection
+covers header names as well as cells (a column name comes from the source
+schema and lands in a spreadsheet cell too). New
 `qc/exports/jsonl.py` serializes `Decimal` as a JSON number only when it
 round-trips exactly, otherwise as a lossless string; bytes are base64;
 field order is stable. Non-finite values (`NaN`, `Infinity`, `-Infinity`)

@@ -382,6 +382,15 @@ class TestCsvFormulaInjection:
         assert "'=HYPERLINK" in content
         assert "\n=HYPERLINK" not in content
 
+    def test_header_is_escaped_too(self, tmp_path: Path) -> None:
+        # A column name comes from the source schema and lands in a spreadsheet cell just like
+        # a value; the guard has to cover the header row as well.
+        out = tmp_path / "header.csv"
+        write_csv_rows(out, [{'=HYPERLINK("http://evil")': "x"}])
+        header = out.read_text(encoding="utf-8").splitlines()[0]
+        # The cell is CSV-quoted (it contains `"`), so the escape sits just after the quote.
+        assert "'=HYPERLINK" in header
+
 
 class TestCredentialLeakage:
     def test_source_config_rejects_inline_creds(self) -> None:

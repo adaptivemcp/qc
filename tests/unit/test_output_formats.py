@@ -66,6 +66,20 @@ class TestCsvOptions:
         assert csv_safe("=SUM(A1)", protect_formulas=True).startswith("'")
         assert csv_safe("=SUM(A1)", protect_formulas=False) == "=SUM(A1)"
 
+    def test_formula_protection_covers_the_header(self, tmp_path: Path) -> None:
+        # Column names come from the source schema and reach the same cells as values; only
+        # the values were escaped, so a column named `=SUM(A1)` was still a live formula.
+        path = tmp_path / "out.csv"
+        write_csv_rows(path, [{"=SUM(A1:A9)": "x", "@cmd": "y"}])
+        header = path.read_text().splitlines()[0]
+        assert header.startswith("'=SUM(A1:A9)")
+        assert "'@cmd" in header
+
+    def test_header_protection_follows_the_toggle(self, tmp_path: Path) -> None:
+        path = tmp_path / "out.csv"
+        write_csv_rows(path, [{"=SUM(A1)": "x"}], protect_formulas=False)
+        assert path.read_text().splitlines()[0] == "=SUM(A1)"
+
     def test_null_sentinel(self) -> None:
         assert csv_safe(None) == "\\N"
         assert csv_safe("") == ""

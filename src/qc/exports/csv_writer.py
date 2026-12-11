@@ -61,7 +61,12 @@ def write_csv_rows(
             lineterminator="\n",
         )
         if header and fieldnames:
-            writer.writerow(fieldnames)
+            # Header cells reach the spreadsheet exactly like value cells, and a column name
+            # comes from the source schema: without the same guard, a column named `=SUM(A1)`
+            # was the one formula a "protected" export still executed.
+            writer.writerow(
+                [csv_safe(name, protect_formulas=protect_formulas) for name in fieldnames]
+            )
         for row in row_list:
             writer.writerow(
                 [csv_safe(row.get(k), protect_formulas=protect_formulas) for k in fieldnames]
