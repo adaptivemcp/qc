@@ -200,6 +200,18 @@ class TestGeneralizeEdgeCases:
         # the value was returned unchanged instead of generalized.
         assert transform_value("²⁰²⁶", policy, column="c") == "[REDACTED]"
 
+    @pytest.mark.parametrize("value", ["-5", "-10", "-0.5", "-0.4"])
+    def test_age_band_redacts_a_negative_age(self, value: str) -> None:
+        # Banding -5 produced "-10--1"; int(-0.5) is 0, which turned an invalid value into a
+        # plausible "0-9". An age cannot be negative, so it redacts like other invalid input.
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        policy = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="age_band_10")
+        assert transform_value(value, policy, column="c") == "[REDACTED]"
+        assert transform_value("45", policy, column="c") == "40-49"
+
     @pytest.mark.parametrize("value", ["1e400", "1e999", "inf", "Infinity", "-inf"])
     def test_age_band_redacts_non_finite_values(self, value: str) -> None:
         # `int(float(s))` raised OverflowError for an infinity (NaN raises ValueError, which

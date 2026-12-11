@@ -207,9 +207,8 @@ def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
             # generalization, so fall back to redaction like an unknown format.
             return REDACTED_MARKER
         try:
-            age = int(float(s))
-            lo = (age // width) * width
-            return f"{lo}-{lo + width - 1}"
+            numeric = float(s)
+            age = int(numeric)
         except ValueError:
             # `nan` and non-numeric text: no integer value to band.
             return REDACTED_MARKER
@@ -217,6 +216,14 @@ def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
             # `1e400`, `inf`, `Infinity`: a valid float with no integer value. This used to
             # abort the whole export; an unbounded age is not a generalization.
             return REDACTED_MARKER
+        if numeric < 0:
+            # An age cannot be negative. Banding `-5` produced "-10--1", and `int(-0.5)` is 0,
+            # which turned an invalid value into a plausible "0-9" — a band the source did not
+            # contain. Check the float, not the truncated integer. Redact, like any other input
+            # the format cannot represent.
+            return REDACTED_MARKER
+        lo = (age // width) * width
+        return f"{lo}-{lo + width - 1}"
     if fmt == "city":
         return REDACTED_MARKER  # generalization needs a lookup; fail closed
     if fmt == "first_digit":
