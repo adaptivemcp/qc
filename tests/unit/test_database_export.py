@@ -79,6 +79,28 @@ def test_decimal_values_create_a_numeric_column() -> None:
     assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
 
 
+def test_a_nested_jsonl_value_is_written_as_json_text(tmp_path: Path) -> None:
+    # A JSONL export keeps a nested object/array, and the destination insert handed that dict to
+    # the driver: the DDL typed the column `text` from the same value, then the write failed with
+    # "cannot adapt type 'dict'". The CSV path already stores `json.dumps` of it.
+    path = tmp_path / "nested.jsonl"
+    path.write_text(
+        json.dumps({"id": 1, "meta": {"a": 1}})
+        + "\n"
+        + json.dumps({"id": 2, "meta": [1, 2], "flag": True})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    rows = exports._read_rows(path)
+
+    assert rows == [
+        {"id": 1, "meta": '{"a": 1}'},
+        {"id": 2, "meta": "[1, 2]", "flag": True},
+    ]
+    assert all(isinstance(row["meta"], str) for row in rows)
+
+
 def test_a_utf8_bom_is_not_part_of_the_first_column_name(tmp_path: Path) -> None:
     # Excel's "CSV UTF-8" starts the file with a BOM. Read as data, the first column became
     # `\ufeffid` — unlisted in the policy, so it was nulled and blocked the export.

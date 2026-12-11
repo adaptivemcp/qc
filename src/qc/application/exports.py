@@ -158,8 +158,21 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
             if line:
                 obj = json.loads(line)
                 if isinstance(obj, dict):
-                    rows.append(obj)
+                    rows.append({key: _column_value(value) for key, value in obj.items()})
     return rows
+
+
+def _column_value(value: Any) -> Any:
+    """A JSONL value as a database column value: a nested object/array becomes JSON text.
+
+    The CSV export writes a nested value with ``json.dumps`` (see ``csv_safe``), but a JSONL
+    export keeps the object. Handing that object to the destination driver is not a value it can
+    adapt: the column was typed ``text`` from the same value and the insert then failed with a
+    driver error (``cannot adapt type 'dict'``). Scalars pass through unchanged.
+    """
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return value
 
 
 def _coerce(v: Any) -> Any:
