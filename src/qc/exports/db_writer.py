@@ -9,6 +9,7 @@ driver supports them so failures roll back (SPEC 10.3).
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from decimal import Decimal
 from typing import Any
@@ -40,6 +41,24 @@ def _sql_literal_type(value: Any) -> str:
     if isinstance(value, Decimal):
         return "numeric"
     return "text"
+
+
+def _text_value(value: Any) -> Any:
+    """A value as the text its column holds.
+
+    ``_types_for`` can decide a column is ``text`` while its values are not: a CSV column with
+    ``true`` beside ``1`` reads as a ``bool`` and an ``int`` (the reader re-infers per cell). A
+    parameter keeps its Python type, and Postgres has no assignment cast from boolean/integer to
+    text, so the insert was rejected with "column ... is of type text but expression is of type
+    boolean". Booleans use the spelling the CSV writer uses, so the stored text round-trips.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return str(value)
 
 
 class PostgresDestination:
@@ -89,6 +108,9 @@ class PostgresDestination:
         ns, name = split_qualified(table, config.default_schema)
         qual = f"{quote_ident(ns)}.{quote_ident(name)}" if ns else quote_ident(name)
         conn = await self._connect(config)
+        # The create DDL comes from the rows, so the values must match that DDL. An append writes
+        # into a table this statement did not type; its values go through unchanged.
+        types = _types_for(columns, rows) if mode in ("create", "replace") else {}
         try:
             if mode in ("create", "replace"):
                 await conn.execute(f"DROP TABLE IF EXISTS {qual}")
@@ -100,7 +122,13 @@ class PostgresDestination:
             # table/column ids validated by quote_ident/split_qualified above
             cur = conn.cursor()
             for row in rows:
-                await cur.execute(insert, tuple(row.get(c) for c in columns))
+                await cur.execute(
+                    insert,
+                    tuple(
+                        _text_value(row.get(c)) if types.get(c) == "text" else row.get(c)
+                        for c in columns
+                    ),
+                )
             await conn.commit()
             return len(rows)
         except Exception as exc:
@@ -161,6 +189,7 @@ class MySQLDestination:
             else quote_ident(name, "backtick")
         )
         conn = await self._connect(config)
+        types = _types_for(columns, rows) if mode in ("create", "replace") else {}
         try:
             cur = conn.cursor()
             if mode in ("create", "replace"):
@@ -171,7 +200,13 @@ class MySQLDestination:
             placeholders = ", ".join(["%s"] * len(columns))
             insert = f"INSERT INTO {qual} ({col_sql}) VALUES ({placeholders})"
             for row in rows:
-                cur.execute(insert, tuple(row.get(c) for c in columns))
+                cur.execute(
+                    insert,
+                    tuple(
+                        _text_value(row.get(c)) if types.get(c) == "text" else row.get(c)
+                        for c in columns
+                    ),
+                )
             conn.commit()
             cur.close()
             return len(rows)

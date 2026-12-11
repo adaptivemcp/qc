@@ -123,6 +123,65 @@ def test_a_nested_jsonl_value_is_written_as_json_text(tmp_path: Path) -> None:
     assert all(isinstance(row["meta"], str) for row in rows)
 
 
+class _RecordingCursor:
+    def __init__(self, log: list[tuple[str, Any]]) -> None:
+        self.log = log
+
+    async def execute(self, sql: str, params: Any = None) -> None:
+        self.log.append((sql, params))
+
+
+class _RecordingConnection:
+    def __init__(self) -> None:
+        self.log: list[tuple[str, Any]] = []
+
+    async def execute(self, sql: str) -> None:
+        self.log.append((sql, None))
+
+    def cursor(self) -> _RecordingCursor:
+        return _RecordingCursor(self.log)
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+def test_a_text_column_receives_text_values(tmp_path: Path) -> None:
+    # A CSV column with `true` beside `1` reads as a bool and an int, so it is typed `text`. The
+    # insert then sent a boolean parameter to a text column, which Postgres rejects (no assignment
+    # cast) — and MySQL would store `1` instead of the `true` the CSV carried.
+    from qc.exports.db_writer import PostgresDestination
+
+    path = tmp_path / "mixed.csv"
+    path.write_text("v\ntrue\n1\n", encoding="utf-8")
+    rows = exports._read_rows(path)
+    assert rows == [{"v": True}, {"v": 1}]
+
+    connection = _RecordingConnection()
+    destination = PostgresDestination()
+
+    async def connect(config: SourceConfig) -> _RecordingConnection:
+        return connection
+
+    destination._connect = connect  # type: ignore[method-assign]
+    written = asyncio.run(
+        destination.write_rows(
+            SourceConfig(name="d", connector="postgres", connection_ref="env:QC_DSN"),
+            "t",
+            ["v"],
+            rows,
+            mode="create",
+        )
+    )
+
+    assert written == 2
+    assert 'CREATE TABLE "t" ("v" text)' in [sql for sql, _ in connection.log]
+    inserts = [params for sql, params in connection.log if sql.startswith("INSERT")]
+    assert inserts == [("true",), ("1",)]
+
+
 def test_a_literal_null_sentinel_round_trips_as_text(tmp_path: Path) -> None:
     # `\N` is the documented null sentinel, so a real value with those two characters was written
     # as the same bytes as a null cell and read back as NULL. The writer adds one leading

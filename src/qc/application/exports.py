@@ -184,7 +184,9 @@ def _coerce(v: Any) -> Any:
     became `1.5` (a decimal lost its scale). A number is used only when `str(number)` is the
     text itself; otherwise the cell stays a string, which loses nothing. Non-finite parses
     (`NaN`, `inf`) stay text for the same reason — a destination may reject them or store a
-    different value.
+    different value. `true`/`false` are the boolean spellings the writer produces, so they read
+    back as booleans; CSV has no column type to say whether the source meant the word or the
+    value.
     """
     if not isinstance(v, str):
         # `DictReader` hands `None` for a cell a short row omits; that is a NULL, not text.
