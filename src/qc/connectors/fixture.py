@@ -85,9 +85,13 @@ class FixtureConnector(BaseConnector):
     def _resolve(self, dataset: DatasetRef) -> Path:
         """Resolve dataset name to a file under root; rejects traversal."""
         name = dataset.locator or dataset.qualified_name
-        path = Path(name) if name.startswith("/") else (self.root / name).resolve()
-        if not str(path).startswith(str(self.root)):
-            raise SourceError("fixture path escapes configured root")
+        path = (Path(name) if name.startswith("/") else self.root / name).resolve()
+        # `str(path).startswith(str(self.root))` is a prefix test on the *text*: a sibling like
+        # `<root>-evil` starts with `<root>` and slipped through. Compare path components.
+        try:
+            path.relative_to(self.root)
+        except ValueError as error:
+            raise SourceError("fixture path escapes configured root") from error
         if not path.is_file():
             raise NotFoundError(f"fixture dataset not found: {path.name}")
         return path

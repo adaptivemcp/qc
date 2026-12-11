@@ -257,6 +257,22 @@ class TestConnectorErrors:
         with pytest.raises(SourceError):
             await connector.get_schema(source_config(), dataset("/etc/passwd"))
 
+    async def test_a_sibling_sharing_the_root_prefix_is_rejected(self, tmp_path: Path) -> None:
+        # `str(path).startswith(str(root))` is a text prefix test: `data-evil` starts with
+        # `data`, so `../data-evil/secret.csv` (and its absolute form) was accepted as inside.
+        from qc.domain.errors import SourceError
+
+        root = tmp_path / "data"
+        root.mkdir()
+        sibling = tmp_path / "data-evil"
+        sibling.mkdir()
+        (sibling / "secret.csv").write_text("a\n1\n", encoding="utf-8")
+
+        connector = FixtureConnector(root)
+        for locator in ("../data-evil/secret.csv", str(sibling / "secret.csv")):
+            with pytest.raises(SourceError):
+                await connector.get_schema(source_config(), dataset(locator))
+
 
 class TestTopCategorySuppression:
     """`docs/profiling.md`: groups below a minimum are suppressed, scaled for tiny tables."""
