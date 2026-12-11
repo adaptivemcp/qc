@@ -66,6 +66,19 @@ class _Writer:
         self.closed = True
 
 
+def test_decimal_values_create_a_numeric_column() -> None:
+    # Generation produces exact Decimals for a decimal column; writing them to a destination
+    # must not turn the column into text (or back into a lossy double).
+    from decimal import Decimal
+
+    from qc.exports.db_writer import _ddl_mysql, _ddl_postgres, _types_for
+
+    rows = [{"amount": Decimal("1.50")}]
+    assert _types_for(["amount"], rows) == {"amount": "numeric"}
+    assert '"amount" numeric' in _ddl_postgres("t", None, ["amount"], rows)
+    assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
+
+
 def test_the_column_list_unions_every_row(tmp_path: Path, monkeypatch: Any) -> None:
     # JSONL from another tool may omit optional fields. Taking `rows[0].keys()` dropped every
     # column that only a later row carried, so the destination table was narrower than the file.

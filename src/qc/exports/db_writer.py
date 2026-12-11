@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from decimal import Decimal
 from typing import Any
 
 from qc.connectors.sql_common import quote_ident, split_qualified
@@ -36,6 +37,8 @@ def _sql_literal_type(value: Any) -> str:
         return "bigint"
     if isinstance(value, float):
         return "double precision"
+    if isinstance(value, Decimal):
+        return "numeric"
     return "text"
 
 
@@ -222,6 +225,7 @@ def _ddl_mysql(
     mysql_types = {
         "bigint": "BIGINT",
         "double precision": "DOUBLE",
+        "numeric": "DECIMAL(65,30)",
         "boolean": "TINYINT(1)",
         "text": "LONGTEXT",
     }

@@ -212,7 +212,10 @@ class NumericDistribution(_BaseStrategy):
                     ),
                     default=0,
                 )
-            return float(round(raw, scale))
+            # Keep the value a Decimal: converting through float rounds to ~15 significant
+            # digits, which drops the observed scale and can even land outside the profiled
+            # range (9007199254740993.11..13 generated 9007199254740994.0).
+            return round(raw, scale)
         return float(raw)
 
 

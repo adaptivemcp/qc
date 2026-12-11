@@ -8,6 +8,7 @@ raw source values.
 from __future__ import annotations
 
 from collections import Counter
+from decimal import Decimal
 from typing import Any
 
 from qc.domain.enums import LogicalType, Measurement
@@ -140,7 +141,7 @@ def validate_generation(
             nums = [
                 fval
                 for r in rows
-                if isinstance(r.get(col.name), (int, float))
+                if isinstance(r.get(col.name), (int, float, Decimal))
                 and not isinstance(r.get(col.name), bool)
                 for fval in [_f(r.get(col.name))]
                 if fval is not None
@@ -222,7 +223,11 @@ def _type_ok(value: Any, col: ColumnProfile) -> bool:
     lt = col.logical_type
     if lt == LogicalType.INTEGER:
         return isinstance(value, int) and not isinstance(value, bool)
-    if lt in (LogicalType.DECIMAL, LogicalType.FLOAT):
+    if lt == LogicalType.DECIMAL:
+        # A decimal column is generated as `Decimal` (exact scale); JSON/CSV may also hand
+        # back an int or float after a round trip.
+        return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+    if lt == LogicalType.FLOAT:
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     if lt == LogicalType.BOOLEAN:
         return isinstance(value, bool)
