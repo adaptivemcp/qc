@@ -177,6 +177,39 @@ class TestMetrics:
         totals = rec.totals()
         assert totals["queries"] == 2 + 3  # last two m.queries = 2 and 3
 
+    def test_recording_emits_the_documented_structured_line(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """`docs/operations.md`: a `qc.metrics` structured log line carries the run's tallies."""
+        import logging
+
+        m = OperationMetrics(operation="profile")
+        m.queries = 3
+        m.rows_scanned = 30
+        m.bytes_processed = 4096
+        m.retries = 1
+        m.budget_rejections = 1
+        m.connector_health = {"sqlite": True}
+
+        with caplog.at_level(logging.INFO, logger="qc.metrics"):
+            MetricsRecorder().record(m)
+
+        lines = [record for record in caplog.records if record.name == "qc.metrics"]
+        assert len(lines) == 1
+        assert lines[0].getMessage() == "operation metrics"
+        fields = getattr(lines[0], "extra_fields", {})
+        # The event marker a log query looks for, plus every tally the page lists.
+        assert fields["event"] == "metrics"
+        for key, value in m.as_dict().items():
+            assert fields[key] == value, key
+        assert fields["queries"] == 3
+        assert fields["connector_health"] == {"sqlite": True}
+        # Counts and sizes only — never a row value.
+        assert all(
+            not isinstance(value, dict) or key == "connector_health"
+            for key, value in fields.items()
+        )
+
     def test_elapsed_measured(self) -> None:
         m = OperationMetrics(operation="profile")
         time.sleep(0.01)
