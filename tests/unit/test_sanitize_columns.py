@@ -6,13 +6,18 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
-from qc.application.sanitize import preview_rows
+import pytest
+
+from qc.application.sanitize import export_rows, preview_rows
 from qc.domain.enums import ColumnAction
+from qc.domain.errors import PolicyDeniedError
 from qc.domain.models import ColumnPolicy
 
 
 class _Policy:
     version = 1
+    export_allowed = True
+    budget = SimpleNamespace(max_rows=1000)
 
     def dataset_permitted(self, source: str, qualified: str) -> bool:
         return True
@@ -58,6 +63,7 @@ class _Runtime:
         self.connector = _Connector(rows)
         self.engine_ = _Engine(actions)
         self.audit = _Audit()
+        self.ceiling = SimpleNamespace(max_rows=1000)
 
     def engine(self, name: str | None = None) -> _Engine:
         return self.engine_
@@ -95,6 +101,60 @@ def test_a_column_that_appears_after_the_first_row_is_transformed() -> None:
 
     assert result["rows"][1]["nickname"] == "bee"
     assert result["blocked"] == []
+
+
+def _export(rows: list[dict[str, Any]], actions: dict[str, ColumnPolicy], output: Any) -> Any:
+    return asyncio.run(
+        export_rows(
+            _Runtime(rows, actions),  # type: ignore[arg-type]
+            source="fixtures",
+            dataset="rows.jsonl",
+            policy_name="p",
+            output=output,
+            write_manifest=False,
+        )
+    )
+
+
+def test_an_explicit_manual_review_column_blocks_the_export(tmp_path: Any) -> None:
+    # docs/policies.md: `manual_review` blocks export until a human decides. The export used to
+    # null the column and write the file (and `blocked` was empty for an explicit entry, because
+    # only *missing* columns were counted as needing review).
+    output = tmp_path / "out.jsonl"
+    actions = {
+        "name": ColumnPolicy(action=ColumnAction.KEEP),
+        "secret": ColumnPolicy(action=ColumnAction.MANUAL_REVIEW),
+    }
+
+    with pytest.raises(PolicyDeniedError) as caught:
+        _export([{"name": "a", "secret": "s"}], actions, output)
+
+    assert "secret" in str(caught.value)
+    assert not output.exists()
+
+
+def test_an_unlisted_column_blocks_the_export(tmp_path: Any) -> None:
+    output = tmp_path / "out.jsonl"
+    actions = {"name": ColumnPolicy(action=ColumnAction.KEEP)}
+
+    with pytest.raises(PolicyDeniedError) as caught:
+        _export([{"name": "a", "secret": "s"}], actions, output)
+
+    assert "secret" in str(caught.value)
+    assert not output.exists()
+
+
+def test_a_fully_reviewed_policy_exports(tmp_path: Any) -> None:
+    output = tmp_path / "out.jsonl"
+    actions = {
+        "name": ColumnPolicy(action=ColumnAction.KEEP),
+        "secret": ColumnPolicy(action=ColumnAction.MASK),
+    }
+
+    result = _export([{"name": "a", "secret": "s"}], actions, output)
+
+    assert result["rows"] == 1
+    assert '"secret": "*"' in output.read_text(encoding="utf-8")
 
 
 def test_a_later_only_unreviewed_column_is_reported_blocked() -> None:

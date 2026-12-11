@@ -84,8 +84,12 @@ async def preview_rows(
     # action was never consulted (a configured `keep` was ignored) and it was not reported as
     # blocked, because the review check ran on the same first-row list.
     all_cols = _column_names(raw_rows) if raw_rows else (columns or [])
-    blocked = engine.columns_needing_review(source, all_cols)
     actions = {c: engine.column_action(source, c) for c in all_cols}
+    # `manual_review` means "block export until a human decides" (docs/policies.md). Reading the
+    # *effective* action covers both an unlisted column (whose default is manual_review) and one
+    # the policy names explicitly — `columns_needing_review` only saw the missing entries, so an
+    # explicit manual_review column was nulled and exported without ever being reported.
+    blocked = [c for c, a in actions.items() if a.action == ColumnAction.MANUAL_REVIEW]
 
     transformed: list[dict[str, Any]] = []
     dropped: list[str] = [c for c, a in actions.items() if a.action == ColumnAction.DROP]
@@ -126,7 +130,10 @@ async def preview_rows(
         "dropped": dropped,
         "include_null_patterns": include_null_patterns,
         "warnings": (
-            ["unreviewed columns were redacted; add explicit actions to export them"]
+            [
+                "columns needing review (manual_review or unlisted) are nulled here and block "
+                "export: " + ", ".join(blocked)
+            ]
             if blocked
             else []
         ),
@@ -218,6 +225,13 @@ async def export_rows(
         dry_run=dry_run,
         inline=False,
     )
+    if result["blocked"]:
+        # "block export until a human decides": nulling the column and writing the file is not
+        # blocking. Nothing is written; the preview command shows the same list.
+        raise PolicyDeniedError(
+            "columns need an explicit action before export: " + ", ".join(result["blocked"]),
+            detail={"columns": result["blocked"]},
+        )
     rows: list[dict[str, Any]] = result["rows"]
     if columns:
         rows = [{k: v for k, v in r.items() if k in set(columns)} for r in rows]
