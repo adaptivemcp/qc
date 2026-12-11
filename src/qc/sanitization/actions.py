@@ -107,7 +107,10 @@ def transform_value(value: Any, policy: ColumnPolicy, *, column: str = "") -> An
     if action == ColumnAction.DROP:
         return None
     if action == ColumnAction.REDACT:
-        return REDACTED_MARKER
+        # A NULL has nothing to redact. Writing the marker invented a value where the source
+        # had none and destroyed the column's null distribution — every other action
+        # (keep/drop/mask/generalize/tokenize/synthetic) leaves a NULL a NULL.
+        return None if value is None else REDACTED_MARKER
     if action == ColumnAction.MASK:
         return _mask(value, policy)
     if action == ColumnAction.GENERALIZE:
