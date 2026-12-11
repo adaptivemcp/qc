@@ -156,10 +156,13 @@ def _mask(value: Any, policy: ColumnPolicy) -> Any:
     return "".join(chars)
 
 
+# `[0-9]`, not `\d`: Python's `\d` matches any Unicode decimal digit, so the year fallback
+# returned `٢٠٢٦` for a value that is not an ISO date — the same non-ASCII-digits rule the `year`
+# branch above already enforces with `isascii()`. A month/day prefix is ASCII or it is not a date.
 _ISO_PATTERNS: dict[str, re.Pattern[str]] = {
-    "year": re.compile(r"^\d{4}"),
-    "month": re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])"),
-    "day": re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"),
+    "year": re.compile(r"^[0-9]{4}"),
+    "month": re.compile(r"^[0-9]{4}-(?:0[1-9]|1[0-2])"),
+    "day": re.compile(r"^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"),
 }
 
 

@@ -244,6 +244,28 @@ class TestGeneralizeEdgeCases:
         # Empty stays empty: redacting would invent a marker where nothing existed.
         assert transform_value("", month, column="c") == ""
 
+    def test_month_and_day_accept_only_ascii_digits(self) -> None:
+        # `\d` matches any Unicode decimal digit, so the year fallback returned `٢٠٢٦` for a value
+        # that is not an ISO date; the explicit `year` branch already redacted that shape.
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        month = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="month")
+        day = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="day")
+
+        assert (
+            transform_value("\u0662\u0660\u0662\u0666-\u0660\u0665", month, column="c")
+            == "[REDACTED]"
+        )
+        assert transform_value("\u0662\u0660\u0662\u0666-05", month, column="c") == "[REDACTED]"
+        assert (
+            transform_value("\u0662\u0660\u0662\u0666-\u0660\u0665-\u0660\u0661", day, column="c")
+            == "[REDACTED]"
+        )
+        # An ASCII year with a non-ASCII month still falls back to that year.
+        assert transform_value("2026-\u0660\u0665", month, column="c") == "2026"
+
     def test_first_digit_empty_stays_empty(self) -> None:
         """Empty in, empty out: redacting would invent a non-empty marker."""
         from qc.domain.enums import ColumnAction
