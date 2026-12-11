@@ -450,6 +450,22 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_a_service_error_that_echoes_a_value_is_redacted(self, mcp_project: Path) -> None:
+        """`docs/mcp.md`: error text never contains raw values, including from a message."""
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            out = c.call(
+                "validate_synthetic_data",
+                {"artifact_ref": "alice@example.com.jsonl", "profile_id": "prof_missing"},
+            )
+            assert out.get("error") == "NOT_FOUND", out
+            # The name is reported without the address.
+            assert "output not found" in out["message"]
+            assert "alice@example.com" not in json.dumps(out)
+        finally:
+            c.close()
+
     def test_job_status_and_cancel_report_a_finished_job(self, mcp_project: Path) -> None:
         """`docs/mcp.md`: poll `get_job_status`; `cancel_job` "reports it already finished"."""
         c = StdioClient(mcp_project)

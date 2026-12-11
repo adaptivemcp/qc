@@ -534,6 +534,42 @@ sources:
         assert "POLICY_DENIED" in proc.stderr
 
 
+class TestJourneyLogging:
+    """`docs/operations.md`: JSON log lines on stderr, redaction applied to every field."""
+
+    def test_stdout_carries_results_and_stderr_carries_json_logs(self, project: Path) -> None:
+        run_qc(project, "policy", "grant", "strict-local", "demo", "--dataset", "people.jsonl")
+        proc = run_qc(project, "profile", "run", "demo", "people.jsonl")
+
+        json_lines = [line for line in proc.stderr.splitlines() if line.startswith("{")]
+        assert json_lines, proc.stderr
+        for line in json_lines:
+            payload = json.loads(line)
+            # Every log line is structured, not a bare format string.
+            assert {"ts", "level", "logger", "message"} <= set(payload)
+        # Logs do not pollute the machine-readable output stream.
+        assert not any('"logger"' in line for line in proc.stdout.splitlines())
+
+    def test_an_error_that_echoes_input_does_not_echo_the_value(self, project: Path) -> None:
+        # The predicate parser quotes the bad expression back at the user; a secret in that
+        # expression must not reach stderr, where logs and errors both go.
+        proc = run_qc(
+            project,
+            "profile",
+            "run",
+            "demo",
+            "people.jsonl",
+            "--where",
+            "alice@example.com",
+            expect=2,
+        )
+
+        assert "alice@example.com" not in proc.stderr
+        assert "alice@example.com" not in proc.stdout
+        # The message still says what was wrong, minus the value.
+        assert "must be col=value or col:op:value" in proc.stderr
+
+
 class TestJourneyGenerate:
     @pytest.fixture
     def profile_id(self, project: Path) -> str:

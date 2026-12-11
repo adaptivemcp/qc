@@ -47,6 +47,7 @@ from qc.mcp.schemas import (
 )
 from qc.observability.logging import get_logger
 from qc.security.policy import Ceiling, DecisionContext, Operation
+from qc.security.redaction import redact_text
 
 log = get_logger("mcp")
 
@@ -63,8 +64,13 @@ def envelope_error(exc: Exception, *, job_id: str | None = None) -> dict[str, An
     """Render a safe error envelope (SPEC 12.4). Never leaks internals."""
     code = _error_code(exc)
     if isinstance(exc, QCError):
-        message = exc.message
-        detail = exc.detail
+        # A message may quote a value the caller passed (a path, a predicate); the envelope
+        # is client-visible, so it gets the same redaction as log fields.
+        message = redact_text(exc.message)
+        detail = {
+            key: redact_text(value) if isinstance(value, str) else value
+            for key, value in exc.detail.items()
+        }
     elif isinstance(exc, PydanticValidationError):
         # pydantic errors can echo input values; keep only field paths
         message = "invalid tool arguments"

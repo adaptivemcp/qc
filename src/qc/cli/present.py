@@ -13,7 +13,7 @@ import typer
 
 from qc.domain.errors import ExitCode, QCError
 from qc.observability.logging import setup_logging
-from qc.security.redaction import safe_error_message
+from qc.security.redaction import redact_text, safe_error_message
 
 
 @dataclass
@@ -82,9 +82,11 @@ def handle_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
 
 
 def _fail(exc: QCError) -> NoReturn:
-    typer.echo(f"error [{exc.code.value}]: {exc.message}", err=True)
+    # A message can quote what the user passed (a predicate, a path); stderr is a log
+    # stream, so the same redaction that applies to log fields applies here.
+    typer.echo(f"error [{exc.code.value}]: {redact_text(exc.message)}", err=True)
     for k, v in exc.detail.items():
-        typer.echo(f"  {k}: {v}", err=True)
+        typer.echo(f"  {k}: {redact_text(str(v))}", err=True)
     raise typer.Exit(code=int(exc.exit_code)) from None
 
 
