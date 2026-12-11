@@ -80,8 +80,16 @@ def reset_token_key(key: bytes | None = None) -> None:
 
 
 def stable_token(value: Any) -> str:
-    """Keyed HMAC-SHA256 pseudonym, truncated to 32 hex chars (SPEC 8.4)."""
-    digest = hmac.new(_token_key(), f"qc-token:{value}".encode(), hashlib.sha256)
+    """Keyed HMAC-SHA256 pseudonym, truncated to 32 hex chars (SPEC 8.4).
+
+    The value's type is part of the hashed text. Converting it away made the integer ``1``,
+    ``Decimal("1")`` and the string ``"1"`` one token, so a sanitized dataset reported
+    different values as the same entity. (Tokens changed once with this rule; they are
+    linkable pseudonyms within a dataset, not a long-term identifier.)
+    """
+    digest = hmac.new(
+        _token_key(), f"qc-token:{type(value).__name__}:{value}".encode(), hashlib.sha256
+    )
     return f"tok_{digest.hexdigest()[:32]}"
 
 
