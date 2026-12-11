@@ -1,0 +1,89 @@
+"""Database destination export: the whole file defines the columns, not its first row."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+from qc.application import exports
+from qc.application.exports import export_to_database
+from qc.domain.models import SourceConfig
+
+
+class _Policy:
+    write_allowed = True
+    version = 1
+
+
+class _Engine:
+    policy = _Policy()
+
+    def require(self, operation: Any, context: Any) -> None:
+        return None
+
+
+class _Audit:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def record(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(kwargs)
+
+
+class _Runtime:
+    def __init__(self) -> None:
+        self.audit = _Audit()
+
+    def engine(self, name: str | None = None) -> _Engine:
+        return _Engine()
+
+    def source(self, name: str) -> SourceConfig:
+        return SourceConfig(name=name, connector="postgres", connection_ref="env:QC_DSN")
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.columns: list[str] = []
+        self.rows: list[dict[str, Any]] = []
+        self.closed = False
+
+    async def write_rows(
+        self,
+        config: SourceConfig,
+        table: str,
+        columns: list[str],
+        rows: list[dict[str, Any]],
+        *,
+        mode: str = "create",
+    ) -> int:
+        self.columns = list(columns)
+        self.rows = list(rows)
+        return len(rows)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_the_column_list_unions_every_row(tmp_path: Path, monkeypatch: Any) -> None:
+    # JSONL from another tool may omit optional fields. Taking `rows[0].keys()` dropped every
+    # column that only a later row carried, so the destination table was narrower than the file.
+    path = tmp_path / "rows.jsonl"
+    path.write_text(
+        "\n".join([json.dumps({"a": 1}), json.dumps({"a": 2, "b": 3})]),
+        encoding="utf-8",
+    )
+    writer = _Writer()
+    monkeypatch.setattr(exports, "_destination_writer", lambda config: writer)
+
+    result = asyncio.run(
+        export_to_database(_Runtime(), output=path, destination="pg_dest", table="t")
+    )
+
+    assert writer.columns == ["a", "b"]
+    # A row that omits a column is written with a NULL for it, not dropped or narrowed.
+    assert writer.rows == [{"a": 1}, {"a": 2, "b": 3}]
+    assert result["columns"] == 2
+    assert result["rows"] == 2
+    assert writer.closed

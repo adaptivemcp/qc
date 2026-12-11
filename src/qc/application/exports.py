@@ -52,7 +52,7 @@ async def export_to_database(
     # connectors never gain write_rows by configuration
     writer = _destination_writer(dest_cfg)
     try:
-        columns = list(rows[0].keys())
+        columns = _field_order(rows)
         written = await writer.write_rows(dest_cfg, table, columns, rows, mode=mode)
     finally:
         await writer.close()
@@ -72,7 +72,7 @@ async def export_to_database(
         "table": table,
         "rows": written,
         "mode": mode,
-        "columns": len(rows[0]),
+        "columns": len(columns),
     }
 
 
@@ -91,6 +91,23 @@ def _destination_writer(config: Any) -> Any:
         f"connector '{kind}' does not support database destination writes",
         detail={"destination": config.name},
     )
+
+
+def _field_order(rows: list[dict[str, Any]]) -> list[str]:
+    """Every key any row carries, in first-seen order.
+
+    Rows are not guaranteed to have the same shape (JSONL written by another tool may omit
+    optional fields). Taking the first row's keys silently dropped every column that only a
+    later row had — the destination table was narrower than the file.
+    """
+    columns: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        for key in row:
+            if key not in seen:
+                seen.add(key)
+                columns.append(key)
+    return columns
 
 
 def _read_rows(path: Path) -> list[dict[str, Any]]:
