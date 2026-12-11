@@ -57,13 +57,25 @@ def check_tag(tag: str, declared: str) -> None:
         raise ReleaseError(f"tag {tag} does not point at HEAD; release the tagged commit")
 
 
+def distributions(paths: list[Path]) -> list[Path]:
+    """The distributions in `dist/`, in name order.
+
+    `uv build` also writes `dist/.gitignore` (containing `*`, so the directory stays out of
+    git even where `dist/` is not ignored). Treating every entry as an artefact made the
+    version check fail on a fresh build — "built .gitignore, but the version is 0.2.2" — and
+    would have handed `.gitignore` to `twine check`. The suffix filter is the fix, not a
+    workaround: only an sdist or a wheel is something to upload.
+    """
+    return sorted(path for path in paths if path.name.endswith((".whl", ".tar.gz")))
+
+
 def build(declared: str) -> list[Path]:
     if DIST.exists():
         shutil.rmtree(DIST)
     subprocess.run(["uv", "build"], cwd=ROOT, check=True)
-    artefacts = sorted(DIST.iterdir())
+    artefacts = distributions(list(DIST.iterdir()))
     if not artefacts:
-        raise ReleaseError("`uv build` produced nothing in dist/")
+        raise ReleaseError("`uv build` produced no .whl or .tar.gz in dist/")
 
     expected = f"querycleaner-{declared}"
     for artefact in artefacts:
