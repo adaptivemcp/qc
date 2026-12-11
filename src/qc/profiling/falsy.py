@@ -118,6 +118,12 @@ def analyze_falsy(
         stats.formula_empty_count = cell_kinds.get("formula_empty")
 
     out.stats = stats
+    # Which population these counts describe. A sample's null count cannot be subtracted from
+    # the dataset total: `analyze_falsy(["x", None], row_count=100, exact=False)` reported
+    # `present: 99` for a two-value sample. The basis says what "seen" means, so a reader is
+    # never left to infer it.
+    seen = row_count if (exact and row_count is not None) else n
+    basis = "rows" if exact else "sample"
     out.raw_interpretation = {
         "sql_null": null_count,
         "empty_string": empty,
@@ -128,15 +134,17 @@ def analyze_falsy(
         "string_zero": str_zero,
         "string_null": str_null,
         "nan_or_inf": nan_c,
-        "rows_seen": row_count if row_count is not None else n,
+        "rows_seen": seen,
+        "basis": basis,
     }
-    # Normalized view: collapse to missing/not-missing for aggregate math
-    seen = row_count if row_count is not None else n
+    # Normalized view: collapse to missing/not-missing for aggregate math, over the same
+    # population as the raw view.
     normalized_missing = null_count + (cell_kinds or {}).get("missing", 0)
     out.normalized_interpretation = {
         "missing": normalized_missing,
         "present": max(seen - normalized_missing, 0),
         "rows_seen": seen,
+        "basis": basis,
     }
     out.sentinel_candidates = sentinels
     if sentinels:
