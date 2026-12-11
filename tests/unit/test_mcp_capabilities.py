@@ -3,8 +3,10 @@
 The MCP SDK's FastMCP registers prompt, resource and completion handlers unconditionally,
 so its default capability block advertised `prompts`, `resources` (with `subscribe`),
 `logging` and `completions` on a server that implements none of them. A client that
-trusts the block tries `prompts/list` or `resources/read` and gets an error — the
-conformance suite failed exactly those scenarios.
+trusts the block asks for features that are not there — the conformance suite failed
+exactly those scenarios, and trimming the block is the fix. The SDK's handlers stay
+registered, so a probe can still answer (an empty prompt list is truthful); the absent
+capability is what tells a client not to ask.
 
 These tests compare the advertised set with the registered one, in both directions.
 """

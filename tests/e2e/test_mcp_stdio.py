@@ -278,6 +278,28 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_no_prompt_templates_and_only_the_advisory_resource(self, mcp_project: Path) -> None:
+        """`docs/mcp.md` (decided): no `qc://` resources, no prompt templates."""
+        c = StdioClient(mcp_project)
+        try:
+            init = c.initialize()
+            capabilities = init["result"]["capabilities"]
+            # Absent, not present-and-broken: a client that trusts the block must not call.
+            assert "prompts" not in capabilities
+
+            # Probing anyway yields no templates. The SDK's handler stays registered, so the
+            # answer is an honest empty list rather than an error — the missing capability is
+            # what tells a client not to ask, and nothing here invents a template.
+            probed = c.request("prompts/list")
+            assert "error" not in probed, probed
+            assert probed["result"] == {"prompts": []}, probed
+
+            uris = [resource["uri"] for resource in c.list_resources()]
+            assert uris == ["dev.adaptivemcp://tools-metadata"]
+            assert not any(uri.startswith("qc://") for uri in uris)
+        finally:
+            c.close()
+
     def test_publishes_adaptive_tools_metadata_resource(self, mcp_project: Path) -> None:
         """Adaptive hosts read the advisory policy from an ordinary MCP
         resource (SEP-2133); a client that never reads it sees no difference."""

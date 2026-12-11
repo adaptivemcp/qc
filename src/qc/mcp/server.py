@@ -339,9 +339,11 @@ def advertise_only_implemented(server: Any, *, resources: bool) -> None:
     FastMCP registers prompt, resource and completion handlers unconditionally, so the
     SDK's default capability block tells a client that QC supports prompts, logging and
     completions. It does not: prompts and templates are declined by design (SPEC 12.5),
-    and there is no logging or completion support at all. A client that trusts the block
-    tries them and gets an error, which is a bug in the advertisement rather than in the
-    client (qc#46).
+    and there is no logging or completion support at all. A client that trusts an
+    over-broad block asks for features that are not there — a bug in the advertisement
+    rather than in the client (qc#46). Trimming the block is the fix; the SDK's prompt
+    handler stays registered and answers an empty list, which is truthful, while the
+    absent capability is what tells a client not to ask.
 
     `resources` is explicit because the answer depends on what was registered: QC serves
     exactly one resource (`dev.adaptivemcp://tools-metadata`), and the caller that
