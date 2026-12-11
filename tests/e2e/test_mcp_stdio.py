@@ -278,6 +278,58 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_every_tool_result_carries_the_documented_envelope(self, mcp_project: Path) -> None:
+        """`docs/mcp.md`: the same envelope on success and on error, with a stable code."""
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            successes = [
+                c.call("list_sources", {}),
+                c.call(
+                    "get_dataset_schema",
+                    {"source_id": "demo", "dataset_id": "people.jsonl"},
+                ),
+                c.call("get_policy_summary", {"policy_id": "strict-local"}),
+            ]
+            for out in successes:
+                assert {
+                    "status",
+                    "job_id",
+                    "data",
+                    "warnings",
+                    "provenance",
+                    "truncated",
+                } <= set(out), out
+                assert out["status"] == "completed", out
+                assert isinstance(out["data"], dict)
+                assert isinstance(out["warnings"], list)
+                assert out["truncated"] is False
+                # These calls run no job.
+                assert out["job_id"] is None
+                # The documented provenance fields, not an empty object.
+                assert out["provenance"].get("tool_version"), out
+                assert "policy_version" in out["provenance"]
+                assert "profile_id" in out["provenance"]
+
+            err = c.call("get_job_status", {"job_id": "job_missing"})
+            assert {
+                "status",
+                "job_id",
+                "data",
+                "warnings",
+                "provenance",
+                "truncated",
+                "error",
+                "message",
+                "detail",
+            } <= set(err), err
+            assert err["status"] == "error"
+            assert err["error"] == "NOT_FOUND"
+            assert err["data"] == {}
+            assert err["provenance"].get("tool_version")
+        finally:
+            c.close()
+
     def test_no_prompt_templates_and_only_the_advisory_resource(self, mcp_project: Path) -> None:
         """`docs/mcp.md` (decided): no `qc://` resources, no prompt templates."""
         c = StdioClient(mcp_project)
