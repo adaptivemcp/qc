@@ -79,6 +79,29 @@ def test_decimal_values_create_a_numeric_column() -> None:
     assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
 
 
+def test_a_short_csv_row_reads_its_missing_cells_as_null(tmp_path: Path) -> None:
+    # `DictReader` hands `None` for a cell the row omits; coercing it raised a bare TypeError.
+    path = tmp_path / "short.csv"
+    path.write_text("a,b\n1\n", encoding="utf-8")
+
+    assert exports._read_rows(path) == [{"a": 1, "b": None}]
+
+
+def test_a_ragged_csv_row_is_refused_with_its_line(tmp_path: Path) -> None:
+    # Fields past the header land under `None` in DictReader; keeping only the named ones
+    # dropped data, and coercing the list crashed with TypeError. Refuse it instead.
+    import pytest
+
+    from qc.domain.errors import WriteError
+
+    path = tmp_path / "long.csv"
+    path.write_text("a,b\n1,2,3\n", encoding="utf-8")
+
+    with pytest.raises(WriteError) as caught:
+        exports._read_rows(path)
+    assert "row 2 has more fields than the header (2 columns)" in str(caught.value)
+
+
 def test_a_csv_cell_is_coerced_only_when_the_number_is_its_exact_spelling(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

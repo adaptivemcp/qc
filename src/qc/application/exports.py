@@ -118,7 +118,16 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
         import csv
 
         with path.open(encoding="utf-8", newline="") as fh:
-            for raw in csv.DictReader(fh):
+            reader = csv.DictReader(fh)
+            for raw in reader:
+                if None in raw:
+                    # `DictReader` files fields past the header under `None`; writing only the
+                    # named ones would silently drop data, and coercing the list crashed the
+                    # export with a bare TypeError.
+                    raise WriteError(
+                        f"CSV row {reader.line_num} has more fields than the header "
+                        f"({len(reader.fieldnames or [])} columns)"
+                    )
                 rows.append({k: _coerce(v) for k, v in raw.items()})
     else:
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -130,7 +139,7 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _coerce(v: str) -> Any:
+def _coerce(v: Any) -> Any:
     """A CSV cell as a value, coercing only when the text is the number's own spelling.
 
     CSV carries no types, so the export re-infers them. Converting anything that merely
@@ -140,6 +149,9 @@ def _coerce(v: str) -> Any:
     (`NaN`, `inf`) stay text for the same reason — a destination may reject them or store a
     different value.
     """
+    if not isinstance(v, str):
+        # `DictReader` hands `None` for a cell a short row omits; that is a NULL, not text.
+        return v
     if v == "\\N":
         return None
     if v in ("true", "false"):
