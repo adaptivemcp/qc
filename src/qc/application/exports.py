@@ -131,15 +131,29 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def _coerce(v: str) -> Any:
+    """A CSV cell as a value, coercing only when the text is the number's own spelling.
+
+    CSV carries no types, so the export re-infers them. Converting anything that merely
+    *parses* rewrote values: `00123` became `123` (a code lost its leading zeros) and `1.50`
+    became `1.5` (a decimal lost its scale). A number is used only when `str(number)` is the
+    text itself; otherwise the cell stays a string, which loses nothing. Non-finite parses
+    (`NaN`, `inf`) stay text for the same reason — a destination may reject them or store a
+    different value.
+    """
     if v == "\\N":
         return None
     if v in ("true", "false"):
         return v == "true"
     try:
-        return int(v)
+        integer = int(v)
     except ValueError:
         pass
+    else:
+        return integer if str(integer) == v else v
     try:
-        return float(v)
+        number = float(v)
     except ValueError:
         return v
+    if number != number or number in (float("inf"), float("-inf")):
+        return v
+    return number if str(number) == v else v

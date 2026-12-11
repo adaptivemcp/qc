@@ -79,6 +79,24 @@ def test_decimal_values_create_a_numeric_column() -> None:
     assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
 
 
+def test_a_csv_cell_is_coerced_only_when_the_number_is_its_exact_spelling(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    # CSV carries no types, so the export re-infers them. Converting anything that merely
+    # *parses* rewrote values: `00123` lost its leading zeros, `1.50` its scale, `1e3` its
+    # notation, and `NaN`/`inf` became non-finite floats a destination may reject.
+    path = tmp_path / "rows.csv"
+    path.write_text("code,amount,count,level,special\n00123,1.50,42,1e3,NaN\n", encoding="utf-8")
+    writer = _Writer()
+    monkeypatch.setattr(exports, "_destination_writer", lambda config: writer)
+
+    asyncio.run(export_to_database(_Runtime(), output=path, destination="pg_dest", table="t"))
+
+    assert writer.rows == [
+        {"code": "00123", "amount": "1.50", "count": 42, "level": "1e3", "special": "NaN"}
+    ]
+
+
 def test_the_column_list_unions_every_row(tmp_path: Path, monkeypatch: Any) -> None:
     # JSONL from another tool may omit optional fields. Taking `rows[0].keys()` dropped every
     # column that only a later row carried, so the destination table was narrower than the file.
