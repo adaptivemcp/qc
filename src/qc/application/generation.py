@@ -19,6 +19,7 @@ from qc.domain.models import (
     GenerationReport,
     StrategyOverride,
 )
+from qc.exports.csv_writer import unescape_null_sentinel
 from qc.generation.strategies import (
     GenerationContext,
     StrategyPlan,
@@ -510,6 +511,9 @@ async def validate_output(rt: Runtime, *, output: Path, profile_ref: str) -> Gen
 def _maybe_number(v: str) -> Any:
     if v == "\\N" or v == "":
         return None
+    # The CSV writer escapes a literal sentinel (`\\N` for the text `\N`); a validation read that
+    # skipped the escape compared the generated row against text the generator never produced.
+    v = unescape_null_sentinel(v)
     if v in ("true", "false"):
         return v == "true"
     try:

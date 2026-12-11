@@ -7,13 +7,13 @@ create-new-table by default; append/replace require explicit mode.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from qc.domain.enums import OperationKind
 from qc.domain.errors import PolicyDeniedError, ValidationError, WriteError
+from qc.exports.csv_writer import unescape_null_sentinel
 from qc.security.policy import DecisionContext, Operation
 
 if TYPE_CHECKING:
@@ -126,9 +126,6 @@ def _repeated_header(fieldnames: Sequence[str] | None) -> str | None:
     return None
 
 
-_ESCAPED_NULL_SENTINEL = re.compile(r"\\{2,}N")
-
-
 def _read_rows(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         raise WriteError(f"output file not found: {path.name}")
@@ -195,9 +192,9 @@ def _coerce(v: Any) -> Any:
     if v == "\\N":
         return None
     # One extra leading backslash marks a literal sentinel (`\\N` -> `\N`); the writer adds it so
-    # the text and a null cell are not the same bytes. Two or more backslashes are the escape.
-    if _ESCAPED_NULL_SENTINEL.fullmatch(v):
-        return v[1:]
+    # the text and a null cell are not the same bytes. Every CSV reader of our own output uses the
+    # same pair of helpers.
+    v = unescape_null_sentinel(v)
     if v in ("true", "false"):
         return v == "true"
     try:

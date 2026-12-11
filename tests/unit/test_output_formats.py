@@ -12,6 +12,36 @@ from qc.exports.csv_writer import csv_safe, write_csv_rows
 from qc.exports.jsonl import json_scalar, to_json_line, write_jsonl
 
 
+class TestNullSentinelEscape:
+    def test_a_literal_sentinel_survives_both_cells(self, tmp_path: Path) -> None:
+        # `\\N` marks null, so the writer escapes a real value with one leading backslash; both
+        # CSV readers of our own output (the database export and generation validation) undo it.
+        from qc.application.exports import _read_rows
+        from qc.application.generation import _maybe_number
+
+        path = tmp_path / "out.csv"
+        write_csv_rows(path, [{"a": None, "b": "\\N", "c": "\\\\N"}])
+        assert path.read_text(encoding="utf-8").splitlines()[1] == "\\N,\\\\N,\\\\\\N"
+
+        assert _read_rows(path) == [{"a": None, "b": "\\N", "c": "\\\\N"}]
+        assert [
+            _maybe_number(v) for v in path.read_text(encoding="utf-8").splitlines()[1].split(",")
+        ] == [
+            None,
+            "\\N",
+            "\\\\N",
+        ]
+
+    def test_both_helpers_are_inverse(self) -> None:
+        from qc.exports.csv_writer import escape_null_sentinel, unescape_null_sentinel
+
+        for text in ["\\N", "\\\\N", "\\\\\\N"]:
+            assert unescape_null_sentinel(escape_null_sentinel(text)) == text
+        for text in ["", "plain", "xN", "\\x"]:
+            assert escape_null_sentinel(text) == text
+            assert unescape_null_sentinel(text) == text
+
+
 class TestJsonlPrecision:
     def test_exact_integer_decimal_becomes_number(self) -> None:
         assert json_scalar(Decimal("42")) == 42

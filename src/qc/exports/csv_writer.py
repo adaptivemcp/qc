@@ -17,11 +17,17 @@ _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 # backslash and the reader removes it: `\N` is null, `\\N` is the text `\N`, `\\\N` is `\\N`.
 _NULL_SENTINEL = "\\N"
 _SENTINEL_FAMILY = re.compile(r"\\+N")
+_ESCAPED_SENTINEL = re.compile(r"\\{2,}N")
 
 
 def escape_null_sentinel(text: str) -> str:
     """One extra backslash on a value that would otherwise read back as the null sentinel."""
     return "\\" + text if _SENTINEL_FAMILY.fullmatch(text) else text
+
+
+def unescape_null_sentinel(text: str) -> str:
+    """Undo one escape backslash; ordinary text (including the bare sentinel) is returned as is."""
+    return text[1:] if _ESCAPED_SENTINEL.fullmatch(text) else text
 
 
 def csv_safe(value: Any, *, protect_formulas: bool = True) -> str:
