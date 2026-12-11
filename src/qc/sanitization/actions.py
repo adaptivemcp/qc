@@ -23,19 +23,52 @@ _TOKEN_KEY: bytes | None = None
 REDACTED_MARKER = "[REDACTED]"
 
 
+#: A passphrase needs this many characters; a hex key this many digits (16 bytes).
+_MIN_PASSPHRASE_CHARS = 16
+_MIN_HEX_DIGITS = 32
+
+
 def _token_key() -> bytes:
+    """The process tokenization key (SPEC 8.4), from the environment or ephemeral.
+
+    The environment value used to be guessed at: an all-hex string was read as bytes, so a
+    passphrase like ``fade`` silently became a 2-byte key, an odd-length one raised
+    ``non-hexadecimal number found in fromhex()`` with no mention of the variable, and a
+    variable set to the empty string silently fell back to an ephemeral key. The rules are
+    explicit now, and every refusal names the variable and the fix.
+    """
     global _TOKEN_KEY
     if _TOKEN_KEY is not None:
         return _TOKEN_KEY
+
     env = os.environ.get("QC_TOKENIZATION_KEY")
-    if env:
-        _TOKEN_KEY = (
-            bytes.fromhex(env)
-            if all(c in "0123456789abcdef" for c in env.lower())
-            else env.encode()
-        )
-    else:
+    if env is None:
         _TOKEN_KEY = os.urandom(32)
+        return _TOKEN_KEY
+
+    text = env.strip()
+    if not text:
+        raise ValidationError(
+            "QC_TOKENIZATION_KEY is set but empty; unset it for an ephemeral key, or give it a value",
+            detail={"variable": "QC_TOKENIZATION_KEY"},
+        )
+    if all(c in "0123456789abcdefABCDEF" for c in text):
+        if len(text) % 2 != 0 or len(text) < _MIN_HEX_DIGITS:
+            raise ValidationError(
+                "QC_TOKENIZATION_KEY is all hex digits, so it is read as bytes: give an even "
+                f"number of at least {_MIN_HEX_DIGITS} hex digits ({_MIN_HEX_DIGITS // 2} bytes), "
+                "or use a passphrase that is not all hex characters",
+                detail={"variable": "QC_TOKENIZATION_KEY", "length": str(len(text))},
+            )
+        _TOKEN_KEY = bytes.fromhex(text)
+        return _TOKEN_KEY
+    if len(text) < _MIN_PASSPHRASE_CHARS:
+        raise ValidationError(
+            f"QC_TOKENIZATION_KEY must be at least {_MIN_PASSPHRASE_CHARS} characters "
+            f"(or {_MIN_HEX_DIGITS} hex digits), got {len(text)}",
+            detail={"variable": "QC_TOKENIZATION_KEY", "length": str(len(text))},
+        )
+    _TOKEN_KEY = text.encode()
     return _TOKEN_KEY
 
 
