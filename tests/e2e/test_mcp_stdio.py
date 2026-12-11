@@ -307,6 +307,44 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_the_advisory_policy_matches_the_documented_risk_table(self, mcp_project: Path) -> None:
+        """`docs/mcp.md` publishes a risk table; the resource must be that table."""
+        import yaml
+
+        from qc.mcp.metadata import TOOLS_METADATA_URI
+
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            doc = yaml.safe_load(c.read_resource(TOOLS_METADATA_URI)[0]["text"])
+            risks = {tool["name"]: tool["annotation"]["risk"] for tool in doc["tools"]}
+
+            assert risks["preview_sanitized_data"] == "high"
+            assert risks["generate_synthetic_data"] == "high"
+            assert risks["profile_dataset"] == "medium"
+            assert risks["cancel_job"] == "medium"
+            medium_or_high = {
+                "preview_sanitized_data",
+                "generate_synthetic_data",
+                "profile_dataset",
+                "cancel_job",
+            }
+            assert set(risks) - medium_or_high  # the table's "everything else" is non-empty
+            for name, risk in risks.items():
+                if name not in medium_or_high:
+                    assert risk == "low", name
+
+            for tool in doc["tools"]:
+                annotation = tool["annotation"]
+                # A confirmation suggestion is only meaningful with matching risk …
+                if annotation.get("require_approval"):
+                    assert annotation["risk"] == "high", tool["name"]
+                # … and QC never publishes a budget in the client's unit.
+                assert "budget" not in annotation, tool["name"]
+            assert "budget" not in doc
+        finally:
+            c.close()
+
     def test_list_sources_only_permits_policy_sources(self, mcp_project: Path) -> None:
         c = StdioClient(mcp_project)
         try:
