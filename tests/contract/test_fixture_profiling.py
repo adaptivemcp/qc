@@ -257,6 +257,29 @@ class TestConnectorErrors:
         with pytest.raises(SourceError):
             await connector.get_schema(source_config(), dataset("/etc/passwd"))
 
+    async def test_a_short_csv_row_reads_its_missing_cell_as_null(self, tmp_path: Path) -> None:
+        # `DictReader` hands `None` for a cell a short row omits; `_coerce` called `.lower()`
+        # on it, so profiling a normal ragged file died with AttributeError.
+        from qc.connectors.base import SampleRequest
+
+        (tmp_path / "short.csv").write_text("a,b\n1\n", encoding="utf-8")
+        connector = FixtureConnector(tmp_path)
+        request = SampleRequest(dataset=dataset("short.csv"), limit=10)
+
+        rows = [row.values async for row in connector.sample_rows(source_config(), request)]
+        assert rows == [{"a": 1, "b": None}]
+
+    async def test_a_ragged_csv_row_is_refused_with_its_line(self, tmp_path: Path) -> None:
+        # Fields past the header were filed under `None` and skipped, silently losing data.
+        from qc.domain.errors import SourceError
+
+        (tmp_path / "long.csv").write_text("a,b\n1,2,3\n", encoding="utf-8")
+        connector = FixtureConnector(tmp_path)
+
+        with pytest.raises(SourceError) as caught:
+            await connector.get_schema(source_config(), dataset("long.csv"))
+        assert "row 2 has more fields than the header (2 columns)" in str(caught.value)
+
     async def test_a_sibling_sharing_the_root_prefix_is_rejected(self, tmp_path: Path) -> None:
         # `str(path).startswith(str(root))` is a text prefix test: `data-evil` starts with
         # `data`, so `../data-evil/secret.csv` (and its absolute form) was accepted as inside.

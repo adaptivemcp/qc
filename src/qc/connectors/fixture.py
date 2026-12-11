@@ -41,6 +41,10 @@ _SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 def _coerce(value: str) -> Any:
     """Best-effort JSON-ish coercion for CSV cells; keeps falsy distinctions."""
+    if not isinstance(value, str):
+        # `DictReader` hands `None` for a cell a short row omits; that is a NULL, not text.
+        # Calling `.lower()` on it raised AttributeError and took the whole profile down.
+        return value
     if value == "":
         return ""  # empty string stays empty string (not None)
     if value == "null":
@@ -115,7 +119,14 @@ class FixtureConnector(BaseConnector):
             with path.open(encoding="utf-8", newline="") as fh:
                 reader = csv.DictReader(fh)
                 for raw in reader:
-                    rows.append({k: _coerce(v) for k, v in raw.items() if k is not None})
+                    if None in raw:
+                        # `DictReader` files fields past the header under `None`; skipping them
+                        # silently lost data. Refuse the row like the database export does.
+                        raise SourceError(
+                            f"CSV row {reader.line_num} has more fields than the header "
+                            f"({len(reader.fieldnames or [])} columns)"
+                        )
+                    rows.append({k: _coerce(v) for k, v in raw.items()})
         else:
             raise UnsupportedError(f"unsupported fixture format: {path.suffix}")
         self._cache[key] = rows
