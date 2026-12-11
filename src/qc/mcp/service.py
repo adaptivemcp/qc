@@ -423,6 +423,7 @@ class QCService:
             profile_ref=args.profile_id,
             rows=min(args.rows, self.ceiling.max_rows),
             seed=args.seed if args.seed is not None else 0,
+            actor="mcp",
         )
         plan_file = self.rt.paths.reports / f"{plan.plan_id}.plan.json"
         # generation honors the same cancellation token (SPEC 12.2 tool 10)
@@ -441,6 +442,7 @@ class QCService:
                     plan_file=plan_file,
                     output=self.rt.paths.output / f"mcp_{plan.plan_id}.jsonl",
                     cancel=runner.token,
+                    actor="mcp",
                 )
             )
         except BaseException as exc:

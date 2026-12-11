@@ -39,6 +39,7 @@ def create_plan(
     output: Path | None = None,
     allow_fallbacks: bool = False,
     strategy_overrides: dict[str, str] | None = None,
+    actor: str = "local",
 ) -> GenerationPlan:
     """Build a GenerationPlan from a saved profile after policy checks.
 
@@ -89,6 +90,7 @@ def create_plan(
     plan_path.write_text(json.dumps(plan.json_safe(), indent=2), encoding="utf-8")
     rt.audit.record(
         OperationKind.GENERATE,
+        actor=actor,
         source_id=artifact.source_id,
         dataset_id=artifact.dataset.qualified_name,
         policy_version=engine.policy.version,
@@ -196,6 +198,7 @@ async def run_generation(
     strict: bool = False,
     allow_fallbacks: bool = False,
     cancel: CancellationToken | None = None,
+    actor: str = "local",
 ) -> dict[str, Any]:
     """Execute a generation plan: synthesize, validate, report.
 
@@ -389,6 +392,7 @@ async def run_generation(
 
     rt.audit.record(
         OperationKind.GENERATE,
+        actor=actor,
         source_id=primary.source_id,
         dataset_id=plan.dataset.qualified_name,
         policy_version=engine.policy.version,

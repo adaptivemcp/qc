@@ -450,6 +450,44 @@ class TestMcpStdio:
         finally:
             c.close()
 
+    def test_every_mcp_operation_is_audited_without_source_values(self, mcp_project: Path) -> None:
+        """`docs/mcp.md`: every operation audited with correlation id, decision, counts,
+        duration — and no raw rows or credentials."""
+        c = StdioClient(mcp_project)
+        try:
+            c.initialize()
+            prof = c.call(
+                "profile_dataset",
+                {"source_id": "demo", "dataset_id": "people.jsonl"},
+            )
+            assert prof["status"] == "completed", prof
+            gen = c.call(
+                "generate_synthetic_data",
+                {"profile_id": prof["data"]["profile_id"], "rows": 2},
+            )
+            assert gen["status"] == "completed", gen
+        finally:
+            c.close()
+
+        audit = mcp_project / "audit.jsonl"
+        text = audit.read_text(encoding="utf-8")
+        events = [json.loads(line) for line in text.splitlines() if line.strip()]
+        assert events, "no audit events were written"
+
+        kinds = {event["operation"] for event in events}
+        assert {"profile", "generate"} <= kinds
+        for event in events:
+            assert event["correlation_id"].startswith("corr_"), event
+            assert event["decision"] in ("allow", "deny"), event
+            assert isinstance(event["rows_affected"], int) and event["rows_affected"] >= 0, event
+            assert event["duration_seconds"] >= 0, event
+            assert event["result_status"], event
+            assert event["actor"] == "mcp", event
+
+        # No source value travels with the audit trail.
+        for leaked in ("alice@example.com", "hello world", "00123"):
+            assert leaked not in text, leaked
+
     def test_a_service_error_that_echoes_a_value_is_redacted(self, mcp_project: Path) -> None:
         """`docs/mcp.md`: error text never contains raw values, including from a message."""
         c = StdioClient(mcp_project)
