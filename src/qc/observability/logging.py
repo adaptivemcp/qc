@@ -14,7 +14,7 @@ from collections.abc import MutableMapping
 from datetime import UTC, datetime
 from typing import Any
 
-from qc.security.redaction import redact_text
+from qc.security.redaction import redact_mapping
 
 # Attributes that may carry structured context on a record
 _EXTRA_KEYS = (
@@ -81,12 +81,10 @@ class RedactingJsonFormatter(logging.Formatter):
         if isinstance(extra, dict):
             payload.update(extra)
         if self.redact:
-            payload["message"] = redact_text(str(payload["message"]))
-            if "exception_detail" in payload:
-                payload["exception_detail"] = redact_text(str(payload["exception_detail"]))
-            for k, v in list(payload.items()):
-                if isinstance(v, str):
-                    payload[k] = redact_text(v)
+            # `redact_mapping` is recursive and key-aware: it redacts a value whose *name*
+            # says it is a secret (`password: hunter2` has no pattern to match in the text)
+            # and walks nested structured fields, which a top-level string loop skipped.
+            payload = redact_mapping(payload)
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 

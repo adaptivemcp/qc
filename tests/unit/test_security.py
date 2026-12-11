@@ -119,6 +119,42 @@ class TestRedaction:
 
 
 class TestLoggingRedaction:
+    def test_every_structured_field_of_a_log_line_is_redacted(self) -> None:
+        """`docs/operations.md`: redaction applied to **every** field of the JSON line."""
+        import json
+        import logging
+
+        from qc.observability.logging import RedactingJsonFormatter, SafeLoggerAdapter
+
+        logger = logging.getLogger("qc.test.fields")
+        adapter = SafeLoggerAdapter(logger, {})
+        message, kwargs = adapter.process(
+            "caller alice@example.com",
+            {
+                "fields": {
+                    "note": "token=abc123",
+                    "password": "hunter2",
+                    "detail": {
+                        "authorization": "Bearer xyz.123",
+                        "contact": "bob@example.com",
+                    },
+                    "rows": 3,
+                }
+            },
+        )
+        record = logger.makeRecord(
+            logger.name, logging.INFO, "f.py", 1, message, (), None, extra=kwargs["extra"]
+        )
+
+        line = RedactingJsonFormatter().format(record)
+        payload = json.loads(line)
+
+        for leaked in ("alice@example.com", "abc123", "hunter2", "xyz.123", "bob@example.com"):
+            assert leaked not in line, leaked
+        # Non-secret structure survives: a log line, not a redacted blob.
+        assert payload["rows"] == 3
+        assert payload["detail"]["authorization"] == "[REDACTED]"
+
     def test_json_formatter_redacts(self, caplog: pytest.LogCaptureFixture) -> None:
         import json
         import logging
