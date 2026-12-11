@@ -1,6 +1,6 @@
 # Security review record
 
-**Reviewed:** 2026-11-06 · **Version:** 0.2.1 · **Scope:** the whole shipped surface —
+**Reviewed:** 2026-12-11 · **Version:** 0.2.2 · **Scope:** the whole shipped surface —
 connectors, policy engine, profiling/generation, MCP transports, CLI, artifacts, state.
 
 This is the *record* of a review, not a second copy of [`SECURITY.md`](../SECURITY.md).
@@ -50,6 +50,7 @@ privacy, global-adversary re-identification, guaranteed anonymization (ADR-005).
 | 16 | Artifacts from a newer QC are half-read, or state.db is silently downgraded | schema-version policy: same reads, older migrates, newer refuses | `src/qc/artifacts/versions.py::check_supported` | `tests/unit/test_artifact_versions.py::test_plan_from_the_future_is_refused` |
 | 17 | State directory is world-readable | files created 0600, directory 0700 where supported | `src/qc/application/jobs.py::StateStore` | `tests/security/test_state_permissions.py::test_state_database_is_private` |
 | 18 | One client exhausts the request budget for everyone | limit keyed on the verified `client_id`; 429 before the MCP layer | `src/qc/mcp/server.py::RateLimitMiddleware` | `tests/unit/test_mcp_rate_limit.py::test_two_clients_get_separate_budgets` |
+| 19 | A forged, expired or foreign JWT is accepted in OIDC mode | RS256/ES256 only (`none` and HMAC refused by construction); `iss`, `aud`, `exp`/`nbf` (30s leeway) and required scopes checked; key chosen by `kid`, JWKS cached with a TTL and refetched once on rotation; every failure is a reasonless 401, so the verifier is not an oracle | `src/qc/mcp/oidc.py::JwtTokenVerifier._verify` | `tests/unit/test_mcp_oidc.py::test_an_unsigned_or_hmac_token_is_refused_even_with_a_valid_claim_set` |
 
 ## Residual risks (accepted, with the reason)
 
@@ -58,7 +59,7 @@ privacy, global-adversary re-identification, guaranteed anonymization (ADR-005).
 | Sensitivity detection is regex/checksum based | Precision/recall on real corpora is unknown; a detector that guesses harder produces false confidence | A labelled corpus and a measured false-positive/negative rate |
 | `cmd:` secret helper is trusted | It runs a fixed argv with no shell, but the helper's own behaviour is out of QC's control | A sandboxed helper protocol, or keyring-only |
 | Tokenization key via `QC_TOKENIZATION_KEY` | The key must live somewhere the process can read; a compromised host defeats it | KMS/HSM-backed key resolution |
-| HTTP bearer token is a v1 stopgap | Constant-time compare, but no rotation, audience or scopes | OIDC gateway (ADR-003) in front, which is the documented deployment |
+| HTTP shared bearer token is a v1 stopgap | Constant-time compare, but no rotation, audience or scopes. OIDC mode (`mode = "oidc"`, row 19) removes this for deployments that configure an identity provider; a deployment that keeps the shared token still accepts it | Retiring the static token, leaving OIDC as the only HTTP authentication |
 | MaxCompute live behaviour unverified | The bridge protocol is tested against a fake; a real driver may differ (#21) | The release gate in ADR-006 |
 | Spreadsheet connectors are mocked in the suite | Live access needs tenant credentials; the contract pins shape and read-only behaviour only | A live test tenant |
 | Static-token deployments share one rate budget | One credential is one principal, so there is no second identity to key a bucket on; OIDC mode has per-client budgets | OIDC mode (ADR-003), or limits at the gateway in front |
