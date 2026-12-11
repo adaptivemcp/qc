@@ -19,7 +19,12 @@ from qc.domain.models import (
     GenerationReport,
     StrategyOverride,
 )
-from qc.generation.strategies import GenerationContext, execute, resolve_strategy
+from qc.generation.strategies import (
+    GenerationContext,
+    StrategyPlan,
+    execute,
+    resolve_strategy,
+)
 from qc.generation.validation import validate_generation
 from qc.observability.metrics import OperationMetrics
 from qc.security.policy import DecisionContext, Operation
@@ -105,6 +110,41 @@ def plan_path(rt: Runtime, plan: GenerationPlan) -> Path:
     return rt.paths.reports / f"{plan.plan_id}.plan.json"
 
 
+def _unique_pool(
+    column: str, strat_plan: StrategyPlan, context: GenerationContext
+) -> list[Any] | None:
+    """A without-replacement pool for a unique integer column, or ``None``.
+
+    Rejection sampling cannot fill the last slots of a tight range: with 100 unique ids in
+    ``[1, 100]`` the final value needs ~100 draws on average, so the 100-attempt budget failed
+    3 of 5 seeds on a perfectly feasible plan. The pool is shuffled once (from the seeded RNG),
+    so every draw is distinct and the run is reproducible.
+    """
+    cached = context.unique_pools.get(column)
+    if cached is not None:
+        return cached
+    if strat_plan.strategy != "numeric_distribution":
+        return None
+    col = strat_plan.column_profile
+    if col is None or col.numeric is None:
+        return None
+    if col.numeric.minimum is None or col.numeric.maximum is None:
+        return None
+    try:
+        lo = int(float(col.numeric.minimum))
+        hi = int(float(col.numeric.maximum))
+    except (TypeError, ValueError):
+        return None
+    # Large ranges do not need a pool: rejection sampling collides rarely there, and a
+    # million-element list per column would cost more than it saves.
+    if hi < lo or (hi - lo + 1) > 1_000_000:
+        return None
+    pool = list(range(lo, hi + 1))
+    context.rng.shuffle(pool)
+    context.unique_pools[column] = pool
+    return pool
+
+
 def _ensure_unique(
     value: Any,
     column: str,
@@ -113,8 +153,23 @@ def _ensure_unique(
     context: Any,
     max_attempts: int = 100,
 ) -> Any:
-    """Bounded retry for unique columns; raises when the strategy cannot
-    satisfy uniqueness (SPEC 9.6: never silently weaken a constraint)."""
+    """A distinct value for a unique column (SPEC 9.6: never silently weaken a constraint).
+
+    A bounded integer column draws from a shuffled pool; anything else retries the strategy a
+    bounded number of times and fails loudly when it cannot.
+    """
+    pool = _unique_pool(column, strat_plan, context)
+    if pool is not None:
+        if not pool:
+            raise GenerationError(
+                f"column '{column}' has no values left for unique generation; "
+                "reduce --rows or drop the uniqueness requirement",
+                detail={"column": column},
+            )
+        value = pool.pop()
+        seen.add(f"{type(value).__name__}:{value}")
+        return value
+
     key = f"{type(value).__name__}:{value}"
     attempts = 0
     while key in seen and attempts < max_attempts:

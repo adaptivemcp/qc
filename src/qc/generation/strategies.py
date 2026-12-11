@@ -33,6 +33,8 @@ class GenerationContext:
     key_pools: dict[str, list[Any]] = field(default_factory=dict)
     # value frequencies learned from profiles for categorical sampling
     category_weights: dict[str, list[tuple[Any, float]]] = field(default_factory=dict)
+    # without-replacement pools for unique integer columns (built once per column)
+    unique_pools: dict[str, list[Any]] = field(default_factory=dict)
 
 
 @dataclass
