@@ -10,7 +10,7 @@ import pytest
 
 from qc.application.sanitize import export_rows, preview_rows
 from qc.domain.enums import ColumnAction
-from qc.domain.errors import PolicyDeniedError
+from qc.domain.errors import PolicyDeniedError, ValidationError
 from qc.domain.models import ColumnPolicy
 
 
@@ -103,7 +103,13 @@ def test_a_column_that_appears_after_the_first_row_is_transformed() -> None:
     assert result["blocked"] == []
 
 
-def _export(rows: list[dict[str, Any]], actions: dict[str, ColumnPolicy], output: Any) -> Any:
+def _export(
+    rows: list[dict[str, Any]],
+    actions: dict[str, ColumnPolicy],
+    output: Any,
+    *,
+    fmt: str = "jsonl",
+) -> Any:
     return asyncio.run(
         export_rows(
             _Runtime(rows, actions),  # type: ignore[arg-type]
@@ -111,6 +117,7 @@ def _export(rows: list[dict[str, Any]], actions: dict[str, ColumnPolicy], output
             dataset="rows.jsonl",
             policy_name="p",
             output=output,
+            fmt=fmt,
             write_manifest=False,
         )
     )
@@ -142,6 +149,38 @@ def test_an_unlisted_column_blocks_the_export(tmp_path: Any) -> None:
 
     assert "secret" in str(caught.value)
     assert not output.exists()
+
+
+@pytest.mark.parametrize("fmt", ["jsonl", "csv"])
+def test_an_export_with_every_column_dropped_is_refused(tmp_path: Any, fmt: str) -> None:
+    # The file would be `{}` records (JSONL) or blank lines with no header (CSV): no data, and
+    # not a well-formed CSV. Reporting "2 rows" for that is a false success.
+    output = tmp_path / f"out.{fmt}"
+    actions = {
+        "name": ColumnPolicy(action=ColumnAction.DROP),
+        "secret": ColumnPolicy(action=ColumnAction.DROP),
+    }
+
+    with pytest.raises(ValidationError) as caught:
+        _export([{"name": "a", "secret": "s"}], actions, output, fmt=fmt)
+
+    assert "no columns remain" in str(caught.value)
+    assert not output.exists()
+
+
+def test_a_partial_drop_exports_the_remaining_column(tmp_path: Any) -> None:
+    output = tmp_path / "out.jsonl"
+    actions = {
+        "name": ColumnPolicy(action=ColumnAction.KEEP),
+        "secret": ColumnPolicy(action=ColumnAction.DROP),
+    }
+
+    result = _export([{"name": "a", "secret": "s"}], actions, output)
+
+    assert result["rows"] == 1
+    text = output.read_text(encoding="utf-8")
+    assert '"name": "a"' in text
+    assert "secret" not in text
 
 
 def test_a_fully_reviewed_policy_exports(tmp_path: Any) -> None:

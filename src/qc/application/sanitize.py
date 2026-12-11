@@ -233,6 +233,11 @@ async def export_rows(
             detail={"columns": result["blocked"]},
         )
     rows: list[dict[str, Any]] = result["rows"]
+    if rows and all(not row for row in rows):
+        # Every column was dropped: the file would hold blank records (and a CSV with no
+        # header and empty lines is not a CSV). Nothing to export is an argument error, not an
+        # empty success.
+        raise ValidationError("no columns remain to export: every column was dropped by the policy")
     if columns:
         rows = [{k: v for k, v in r.items() if k in set(columns)} for r in rows]
     csv_opts = dict(csv_options or {})

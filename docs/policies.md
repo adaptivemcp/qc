@@ -74,7 +74,7 @@ previews and block export until reviewed (fail closed).
 | `generalize` | reduce precision (`generalize_format`) | `year`, `month`, `day`, `age_band_10`, `first_digit`; an unknown format is rejected when the policy file is loaded. `month`/`day` keep an ISO-shaped prefix and fall back to a coarser field, then to redaction, for anything that is not a date; `year` accepts four ASCII digits only, and `first_digit` keeps a leading ASCII digit or redacts (a padded, signed or alphabetic value has no first digit to keep). An impossible band width (`age_band_0`) is rejected at load and redacts in a hand-built policy, and a non-finite age (`1e400`, `inf`) redacts instead of aborting the export |
 | `tokenize` | keyed-HMAC pseudonym `tok_…` | **linkable, not anonymization**; the value's type is part of the pseudonym, so `1` and `"1"` differ. Key from `QC_TOKENIZATION_KEY` or ephemeral. The variable is read as bytes when it is all hex digits (even length, at least 32) and as a passphrase otherwise (at least 16 characters); an empty or too-short value is refused rather than silently falling back |
 | `synthetic` | generated replacement (preview emits a placeholder token; `generate run` produces real values) | format/distribution-aware |
-| `drop` | exclude the column | |
+| `drop` | exclude the column | a dataset whose every column is dropped has nothing to export; the export refuses rather than writing `{}` records or blank lines |
 | `manual_review` | block export until a human decides | default for unlisted columns |
 
 ## Validation
