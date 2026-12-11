@@ -79,6 +79,28 @@ def test_decimal_values_create_a_numeric_column() -> None:
     assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
 
 
+def test_a_whole_number_beside_a_fraction_is_a_numeric_column() -> None:
+    # JSON writes a whole number as `1` and a fractional one as `2.5`; both are numbers, but any
+    # disagreement between rows typed the column `text`, losing numeric ordering at the
+    # destination.
+    from decimal import Decimal
+
+    from qc.exports.db_writer import _ddl_mysql, _ddl_postgres, _types_for
+
+    rows = [{"amount": 1}, {"amount": 2.5}]
+    assert _types_for(["amount"], rows) == {"amount": "double precision"}
+    assert '"amount" double precision' in _ddl_postgres("t", None, ["amount"], rows)
+    assert "`amount` DOUBLE" in _ddl_mysql("t", None, ["amount"], rows)
+
+    # A whole number beside an exact Decimal is a decimal column, not a lossy double.
+    decimal_rows = [{"amount": 1}, {"amount": Decimal("1.50")}]
+    assert _types_for(["amount"], decimal_rows) == {"amount": "numeric"}
+
+    # Different kinds are still text: a number and a string are not one column.
+    assert _types_for(["v"], [{"v": 1}, {"v": "x"}]) == {"v": "text"}
+    assert _types_for(["flag"], [{"flag": True}, {"flag": 1}]) == {"flag": "text"}
+
+
 def test_a_nested_jsonl_value_is_written_as_json_text(tmp_path: Path) -> None:
     # A JSONL export keeps a nested object/array, and the destination insert handed that dict to
     # the driver: the DDL typed the column `text` from the same value, then the write failed with

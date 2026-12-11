@@ -181,6 +181,23 @@ class MySQLDestination:
             raise WriteError(f"destination write failed: {safe_error_message(exc)}") from exc
 
 
+# A column whose rows disagree on kind is text — except when they agree that it is a number.
+# `1` and `2.5` are a fractional column (JSON writes a whole number without a fraction), and
+# `1` beside `Decimal("1.50")` is a decimal column; typing either as text lost numeric ordering
+# and comparison at the destination.
+_WIDENING: dict[frozenset[str], str] = {
+    frozenset(("bigint", "double precision")): "double precision",
+    frozenset(("bigint", "numeric")): "numeric",
+}
+
+
+def _merge_type(current: str, incoming: str) -> str:
+    """The column type for two observed types; `text` when they cannot be one column."""
+    if current == incoming:
+        return current
+    return _WIDENING.get(frozenset((current, incoming)), "text")
+
+
 def _types_for(columns: list[str], rows: list[dict[str, Any]]) -> dict[str, str]:
     types: dict[str, str] = {}
     for row in rows:
@@ -189,10 +206,7 @@ def _types_for(columns: list[str], rows: list[dict[str, Any]]) -> dict[str, str]
             if v is None:
                 continue
             t = _sql_literal_type(v)
-            if c not in types:
-                types[c] = t
-            elif types[c] != t:
-                types[c] = "text"
+            types[c] = t if c not in types else _merge_type(types[c], t)
     return types
 
 
