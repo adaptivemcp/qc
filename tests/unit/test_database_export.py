@@ -79,6 +79,21 @@ def test_decimal_values_create_a_numeric_column() -> None:
     assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
 
 
+def test_a_duplicate_csv_header_is_refused(tmp_path: Path) -> None:
+    # `DictReader` keeps only the last column of a repeated name, so `a,a` silently dropped the
+    # first column's values.
+    import pytest
+
+    from qc.domain.errors import WriteError
+
+    path = tmp_path / "dup.csv"
+    path.write_text("a,a\n1,2\n", encoding="utf-8")
+
+    with pytest.raises(WriteError) as caught:
+        exports._read_rows(path)
+    assert "repeats column 'a'" in str(caught.value)
+
+
 def test_a_short_csv_row_reads_its_missing_cells_as_null(tmp_path: Path) -> None:
     # `DictReader` hands `None` for a cell the row omits; coercing it raised a bare TypeError.
     path = tmp_path / "short.csv"

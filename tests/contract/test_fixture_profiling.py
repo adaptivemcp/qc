@@ -257,6 +257,18 @@ class TestConnectorErrors:
         with pytest.raises(SourceError):
             await connector.get_schema(source_config(), dataset("/etc/passwd"))
 
+    async def test_a_duplicate_csv_header_is_refused(self, tmp_path: Path) -> None:
+        # `DictReader` keeps only the last column of a repeated name; the fixture used to profile
+        # the second column and silently ignore the first.
+        from qc.domain.errors import SourceError
+
+        (tmp_path / "dup.csv").write_text("a,a\n1,2\n", encoding="utf-8")
+        connector = FixtureConnector(tmp_path)
+
+        with pytest.raises(SourceError) as caught:
+            await connector.get_schema(source_config(), dataset("dup.csv"))
+        assert "repeats column 'a'" in str(caught.value)
+
     async def test_a_short_csv_row_reads_its_missing_cell_as_null(self, tmp_path: Path) -> None:
         # `DictReader` hands `None` for a cell a short row omits; `_coerce` called `.lower()`
         # on it, so profiling a normal ragged file died with AttributeError.

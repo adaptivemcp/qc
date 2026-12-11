@@ -7,6 +7,7 @@ create-new-table by default; append/replace require explicit mode.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -110,6 +111,20 @@ def _field_order(rows: list[dict[str, Any]]) -> list[str]:
     return columns
 
 
+def _repeated_header(fieldnames: Sequence[str] | None) -> str | None:
+    """The first name a CSV header repeats, or None.
+
+    `csv.DictReader` keeps only the *last* column of a repeated name, so the earlier column's
+    values are silently dropped. A header is the file's schema; a repeat is malformed.
+    """
+    seen: set[str] = set()
+    for name in fieldnames or []:
+        if name in seen:
+            return name
+        seen.add(name)
+    return None
+
+
 def _read_rows(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         raise WriteError(f"output file not found: {path.name}")
@@ -119,6 +134,11 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
 
         with path.open(encoding="utf-8", newline="") as fh:
             reader = csv.DictReader(fh)
+            repeated = _repeated_header(reader.fieldnames)
+            if repeated is not None:
+                raise WriteError(
+                    f"CSV header repeats column {repeated!r}; one column would be dropped"
+                )
             for raw in reader:
                 if None in raw:
                     # `DictReader` files fields past the header under `None`; writing only the

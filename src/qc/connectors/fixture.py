@@ -12,7 +12,7 @@ import csv
 import hashlib
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,16 @@ from qc.domain.models import (
 )
 
 _SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _repeated_header(fieldnames: Sequence[str] | None) -> str | None:
+    """The first name a CSV header repeats, or None (DictReader would drop the earlier one)."""
+    seen: set[str] = set()
+    for name in fieldnames or []:
+        if name in seen:
+            return name
+        seen.add(name)
+    return None
 
 
 def _coerce(value: str) -> Any:
@@ -118,6 +128,11 @@ class FixtureConnector(BaseConnector):
             rows = []
             with path.open(encoding="utf-8", newline="") as fh:
                 reader = csv.DictReader(fh)
+                repeated = _repeated_header(reader.fieldnames)
+                if repeated is not None:
+                    raise SourceError(
+                        f"CSV header repeats column {repeated!r}; one column would be dropped"
+                    )
                 for raw in reader:
                     if None in raw:
                         # `DictReader` files fields past the header under `None`; skipping them
