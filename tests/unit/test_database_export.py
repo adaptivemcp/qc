@@ -79,6 +79,15 @@ def test_decimal_values_create_a_numeric_column() -> None:
     assert "`amount` DECIMAL(65,30)" in _ddl_mysql("t", None, ["amount"], rows)
 
 
+def test_a_utf8_bom_is_not_part_of_the_first_column_name(tmp_path: Path) -> None:
+    # Excel's "CSV UTF-8" starts the file with a BOM. Read as data, the first column became
+    # `\ufeffid` — unlisted in the policy, so it was nulled and blocked the export.
+    path = tmp_path / "bom.csv"
+    path.write_bytes("\ufeffid,name\n1,alice\n".encode("utf-8"))
+
+    assert exports._read_rows(path) == [{"id": 1, "name": "alice"}]
+
+
 def test_a_duplicate_csv_header_is_refused(tmp_path: Path) -> None:
     # `DictReader` keeps only the last column of a repeated name, so `a,a` silently dropped the
     # first column's values.

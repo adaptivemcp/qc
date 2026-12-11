@@ -257,6 +257,18 @@ class TestConnectorErrors:
         with pytest.raises(SourceError):
             await connector.get_schema(source_config(), dataset("/etc/passwd"))
 
+    async def test_a_utf8_bom_is_not_part_of_the_first_column_name(self, tmp_path: Path) -> None:
+        # A BOM is a signature, not data: it made the first column `\ufeffid`, so the `id` policy
+        # never matched and the column was nulled as unreviewed.
+        from qc.connectors.base import SampleRequest
+
+        (tmp_path / "bom.csv").write_bytes("\ufeffid,name\n1,alice\n".encode("utf-8"))
+        connector = FixtureConnector(tmp_path)
+        request = SampleRequest(dataset=dataset("bom.csv"), limit=10)
+
+        rows = [row.values async for row in connector.sample_rows(source_config(), request)]
+        assert rows == [{"id": 1, "name": "alice"}]
+
     async def test_a_duplicate_csv_header_is_refused(self, tmp_path: Path) -> None:
         # `DictReader` keeps only the last column of a repeated name; the fixture used to profile
         # the second column and silently ignore the first.

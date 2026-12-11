@@ -132,7 +132,10 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
     if path.suffix == ".csv":
         import csv
 
-        with path.open(encoding="utf-8", newline="") as fh:
+        # `utf-8-sig` drops a leading BOM: Excel's "CSV UTF-8" writes one, and reading it
+        # as data made the first column `\ufeffid` — unlisted in the policy, so it was nulled
+        # and blocked the export. `utf-8-sig` is plain `utf-8` when no BOM is present.
+        with path.open(encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh)
             repeated = _repeated_header(reader.fieldnames)
             if repeated is not None:
