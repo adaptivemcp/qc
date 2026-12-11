@@ -24,8 +24,10 @@ class FalsyAnalysis:
     """Result of scanning one column's values for falsy variants."""
 
     stats: FalsyStats = field(default_factory=FalsyStats)
-    raw_interpretation: dict[str, int] = field(default_factory=dict)
-    normalized_interpretation: dict[str, int] = field(default_factory=dict)
+    # Integer counts plus the `basis` name ("rows" | "sample"): one map, two kinds of answer,
+    # because which population a count describes is part of the count.
+    raw_interpretation: dict[str, int | str] = field(default_factory=dict)
+    normalized_interpretation: dict[str, int | str] = field(default_factory=dict)
     sentinel_candidates: dict[str, int] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
