@@ -79,8 +79,11 @@ async def preview_rows(
     collected = await _collect()
     raw_rows: list[dict[str, Any]] = collected["rows"]
 
-    # Effective column set
-    all_cols = list(raw_rows[0].keys()) if raw_rows else (columns or [])
+    # Effective column set: every key any row carries. A JSONL row may omit optional fields,
+    # and taking `raw_rows[0]` silently nulled a column that only appeared later — its policy
+    # action was never consulted (a configured `keep` was ignored) and it was not reported as
+    # blocked, because the review check ran on the same first-row list.
+    all_cols = _column_names(raw_rows) if raw_rows else (columns or [])
     blocked = engine.columns_needing_review(source, all_cols)
     actions = {c: engine.column_action(source, c) for c in all_cols}
 
@@ -132,6 +135,15 @@ async def preview_rows(
         # disclose only *counts* of null-like representations, never values
         result["null_patterns"] = _null_patterns(raw_rows, all_cols)
     return result
+
+
+def _column_names(rows: list[dict[str, Any]]) -> list[str]:
+    """Every key any row carries, in first-seen order."""
+    seen: dict[str, None] = {}
+    for row in rows:
+        for key in row:
+            seen.setdefault(key)
+    return list(seen)
 
 
 def _null_patterns(rows: list[dict[str, Any]], columns: list[str]) -> dict[str, dict[str, int]]:

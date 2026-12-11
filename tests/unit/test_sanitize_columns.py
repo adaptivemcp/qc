@@ -1,0 +1,108 @@
+"""The sanitize preview's column set is the whole file, not its first row."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+from qc.application.sanitize import preview_rows
+from qc.domain.enums import ColumnAction
+from qc.domain.models import ColumnPolicy
+
+
+class _Policy:
+    version = 1
+
+    def dataset_permitted(self, source: str, qualified: str) -> bool:
+        return True
+
+
+class _Engine:
+    def __init__(self, actions: dict[str, ColumnPolicy]) -> None:
+        self.policy = _Policy()
+        self.actions = actions
+
+    def require(self, operation: Any, context: Any) -> Any:
+        return SimpleNamespace(verdict="allow")
+
+    def check(self, operation: Any, context: Any) -> Any:
+        return SimpleNamespace(allowed=False)
+
+    def columns_needing_review(self, source: str, columns: list[str]) -> list[str]:
+        return [column for column in columns if column not in self.actions]
+
+    def column_action(self, source: str, column: str) -> ColumnPolicy:
+        return self.actions.get(column, ColumnPolicy(action=ColumnAction.MANUAL_REVIEW))
+
+
+class _Connector:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+
+    async def sample_rows(self, config: Any, request: Any) -> Any:
+        for row in self.rows:
+            yield SimpleNamespace(values=row)
+
+    async def close(self) -> None:
+        return None
+
+
+class _Audit:
+    def record(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+class _Runtime:
+    def __init__(self, rows: list[dict[str, Any]], actions: dict[str, ColumnPolicy]) -> None:
+        self.connector = _Connector(rows)
+        self.engine_ = _Engine(actions)
+        self.audit = _Audit()
+
+    def engine(self, name: str | None = None) -> _Engine:
+        return self.engine_
+
+    def source(self, name: str) -> Any:
+        return SimpleNamespace(id="src", name=name, connector="fixture")
+
+    def connector_for(self, config: Any) -> _Connector:
+        return self.connector
+
+
+def _preview(rows: list[dict[str, Any]], actions: dict[str, ColumnPolicy]) -> dict[str, Any]:
+    return asyncio.run(
+        preview_rows(
+            _Runtime(rows, actions),  # type: ignore[arg-type]
+            source="fixtures",
+            dataset="rows.jsonl",
+            policy_name="p",
+            limit=10,
+            inline=False,
+        )
+    )
+
+
+def test_a_column_that_appears_after_the_first_row_is_transformed() -> None:
+    # The first row omits `nickname`; the policy keeps it. Taking `rows[0].keys()` meant the
+    # action was never consulted and the value was silently nulled.
+    rows = [{"name": "a"}, {"name": "b", "nickname": "bee"}]
+    actions = {
+        "name": ColumnPolicy(action=ColumnAction.KEEP),
+        "nickname": ColumnPolicy(action=ColumnAction.KEEP),
+    }
+
+    result = _preview(rows, actions)
+
+    assert result["rows"][1]["nickname"] == "bee"
+    assert result["blocked"] == []
+
+
+def test_a_later_only_unreviewed_column_is_reported_blocked() -> None:
+    rows = [{"name": "a"}, {"name": "b", "secret": "s"}]
+    actions = {"name": ColumnPolicy(action=ColumnAction.KEEP)}
+
+    result = _preview(rows, actions)
+
+    assert result["blocked"] == ["secret"]
+    assert result["rows"][1]["secret"] is None
+    assert result["warnings"]
