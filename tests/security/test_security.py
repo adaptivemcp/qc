@@ -242,6 +242,18 @@ class TestGeneralizeEdgeCases:
         assert transform_value("", policy, column="c") == ""
         assert transform_value("12345", policy, column="c") == "1****"
 
+    def test_first_digit_redacts_when_the_first_character_is_not_a_digit(self) -> None:
+        # It keeps the first *digit*. A padded, signed or alphabetic value used to keep a
+        # non-digit and mask the rest, so the "generalized" value contained no digit at all.
+        from qc.domain.enums import ColumnAction
+        from qc.domain.models import ColumnPolicy
+        from qc.sanitization.actions import transform_value
+
+        policy = ColumnPolicy(action=ColumnAction.GENERALIZE, generalize_format="first_digit")
+        for value in [" 123", "-123", "abc", "abc123", "²⁰²⁶"]:
+            assert transform_value(value, policy, column="c") == "[REDACTED]", value
+        assert transform_value("12345", policy, column="c") == "1****"
+
     def test_first_digit_never_reveals_rest(self) -> None:
         from qc.domain.enums import ColumnAction
         from qc.domain.models import ColumnPolicy

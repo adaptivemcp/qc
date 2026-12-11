@@ -222,5 +222,12 @@ def _generalize(value: Any, policy: ColumnPolicy, *, column: str) -> Any:
     if fmt == "first_digit":
         # empty input stays empty, matching the month/day branches above:
         # redacting it would invent a non-empty marker that never existed
-        return s[0] + "*" * max(len(s) - 1, 0) if s else s
+        if not s:
+            return s
+        # "First digit", not "first character": a padded, signed or alphabetic value (`" 123"`,
+        # `"-123"`, `"abc"`) kept a non-digit and masked the rest, so the "generalized" value
+        # contained no digit at all. No leading ASCII digit means there is nothing to keep.
+        if s[0].isascii() and s[0].isdigit():
+            return s[0] + "*" * (len(s) - 1)
+        return REDACTED_MARKER
     return REDACTED_MARKER
