@@ -268,6 +268,51 @@ def test_a_rotated_key_is_picked_up_by_refetching_once() -> None:
     assert len(calls) == 2
 
 
+def test_a_signature_failure_under_a_known_kid_refetches_once() -> None:
+    """Rotation *in place*: the provider republishes the same kid with new material.
+
+    An unknown kid already triggers a refetch. The same kid with different bytes is the case that
+    looked like a bad token: the cached key fails the signature, so one refetch is the only way to
+    see the replacement. Rate-limited, so a hostile token cannot force a fetch per request.
+    """
+    old_private, old_jwk = _rsa_key()
+    new_private, _unused = _rsa_key()
+    new_jwk = RSAAlgorithm.to_jwk(new_private.public_key(), as_dict=True)
+    new_jwk.update({"kid": old_jwk["kid"], "use": "sig", "alg": "RS256"})
+    published: list[dict[str, Any]] = [{"keys": [old_jwk]}]
+    calls: list[str] = []
+    now = [1000.0]
+
+    def fetcher(url: str) -> dict[str, Any]:
+        calls.append(url)
+        return published[-1]
+
+    verifier = JwtTokenVerifier(
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        required_scopes=["qc:mcp"],
+        jwks_uri=JWKS_URI,
+        fetcher=fetcher,
+        cache_seconds=300.0,
+        clock=lambda: now[0],
+    )
+
+    # Warm the cache with the old material under `rsa-1`.
+    assert _verify(verifier, _token(old_private, kid="rsa-1")) is not None
+    assert len(calls) == 1
+
+    # Same kid, new key: the cached key cannot verify it.
+    published.append({"keys": [new_jwk]})
+    token = _token(new_private, kid="rsa-1")
+    assert _verify(verifier, token) is not None
+    assert len(calls) == 2, "one refetch, then the retry succeeds"
+
+    # A bogus signature within the refetch window is refused without another fetch.
+    bogus = _token(old_private, kid="rsa-1")  # signed by the material that is no longer published
+    assert _verify(verifier, bogus) is None
+    assert len(calls) == 2, "an attacker-forced failure is rate-limited"
+
+
 def test_the_jwks_uri_is_discovered_when_not_configured() -> None:
     private, jwk = _rsa_key()
     verifier = _verifier({"keys": [jwk]})

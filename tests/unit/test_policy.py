@@ -32,6 +32,35 @@ sources:
     return PolicyEngine(parse_policy(text))
 
 
+class TestProfileDisclosure:
+    def test_full_disclosure_is_dataset_scoped_under_the_default_ceiling(self) -> None:
+        # `full` reveals category values, so the ceiling's `raw_mcp_rows` is not the switch: the
+        # question is which dataset the profile is about. With the dataset bound into the context,
+        # a policy that grants it can grant `full` without opening raw MCP rows server-wide.
+        text = (
+            default_policy_yaml().replace(
+                "profile_disclosure: aggregate_only", "profile_disclosure: full"
+            )
+            + """
+sources:
+  analytics:
+    access: read
+    datasets: [public.orders]
+"""
+        )
+        engine = PolicyEngine(parse_policy(text), Ceiling(raw_mcp_rows=False))
+        granted = DecisionContext(actor="mcp", source="analytics", dataset="public.orders")
+        other = DecisionContext(actor="mcp", source="analytics", dataset="public.customers")
+
+        assert engine.check(Operation.PROFILE_DISCLOSE, granted).allowed
+        denied = engine.check(Operation.PROFILE_DISCLOSE, other)
+        assert not denied.allowed
+        # The reason names the dataset; the old failure was "no source specified", which said
+        # nothing about the real cause.
+        assert "public.customers" in denied.reason
+        assert "no source" not in denied.reason
+
+
 class TestDefaults:
     def test_deny_by_default_source(self) -> None:
         e = strict_policy()

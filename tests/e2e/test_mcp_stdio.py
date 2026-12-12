@@ -134,9 +134,10 @@ def no_disclosure_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
 
 @pytest.fixture
 def full_disclosure_project(tmp_path: Path, edge_rows: list[dict]) -> Path:
-    # `full` is denied by the PROFILE_DISCLOSE gate while the server ceiling forbids raw MCP
-    # rows, so the project that opts into full must also widen that ceiling.
-    return build_mcp_project(tmp_path / "full", edge_rows, disclosure="full", raw_mcp_rows=True)
+    # The ceiling stays at its default (`raw_mcp_rows = false`): `full` is dataset-scoped, and this
+    # policy grants `demo`/`people.jsonl`, so the profile's own dataset passes the inner read. The
+    # old fixture widened the ceiling because the gate asked for a source it never had.
+    return build_mcp_project(tmp_path / "full", edge_rows, disclosure="full")
 
 
 class StdioClient:
@@ -599,7 +600,9 @@ class TestMcpStdio:
             assert job["status"] == "completed"
             assert job["progress"] == 1.0
             assert job["created_at"] and job["updated_at"]
-            assert isinstance(job["cancellable"], bool)
+            # `cancellable` is a state: a finished job reports false, so a client stops offering a
+            # cancel that could only report "already finished".
+            assert job["cancellable"] is False
 
             # A terminal job is not an error to cancel: report its actual state.
             cancelled = c.call("cancel_job", {"job_id": job_id})

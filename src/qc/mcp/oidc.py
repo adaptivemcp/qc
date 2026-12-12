@@ -57,6 +57,12 @@ class _JwksCache:
         return bool(self.keys) and now < self.expires_at
 
 
+# A token that fails its signature against a kid we already hold may mean the provider replaced
+# the key material under that kid. One refetch is worth it; a per-request one is not, so an
+# attacker-forced failure is limited to one refresh per window.
+SIGNATURE_REFETCH_SECONDS = 30.0
+
+
 class JwtTokenVerifier:
     """Verify OIDC-issued access tokens against a provider's JWKS."""
 
@@ -84,6 +90,9 @@ class JwtTokenVerifier:
         # Injectable so the cache window can be tested without sleeping: a test that waits
         # for a TTL is a test that fails under load, which is exactly how it failed once.
         self._now = clock
+        # When the last signature-failure refetch happened, so a hostile token cannot force one
+        # per request.
+        self._last_signature_refetch = float("-inf")
 
     # ------------------------------------------------------------------ protocol
 
@@ -130,7 +139,27 @@ class JwtTokenVerifier:
         algorithm = header.get("alg")
         if algorithm not in ALLOWED_ALGORITHMS:
             raise ValueError(f"algorithm {algorithm!r} is not allowed")
-        key = self._key_for(header.get("kid"), algorithm)
+        kid = header.get("kid")
+        # Resolving the key may itself refresh (an unknown kid, or an expired cache); that
+        # material is current, so a signature failure after it is final and a retry would only
+        # add a fetch.
+        cache_before = self._cache
+        key = self._key_for(kid, algorithm)
+        try:
+            return self._decode(token, key, algorithm)
+        except jwt.InvalidSignatureError:
+            # A signature that fails against a key we hold for this kid can mean the provider
+            # replaced the material under the same kid (rotation in place). Refetch once and retry.
+            # A key *removed* from the provider still verifies against the cached copy, so this
+            # does not shorten the revocation window — that remains the cache TTL's, and `exp`
+            # bounds a replayed token. See "revocation is a TTL property" in operations.md.
+            if self._cache is not cache_before or not self._signature_refetch_due(kid):
+                raise
+            self._refresh()
+            self._last_signature_refetch = self._now()
+            return self._decode(token, self._key_for(kid, algorithm), algorithm)
+
+    def _decode(self, token: str, key: Any, algorithm: str) -> dict[str, Any]:
         return jwt.decode(
             token,
             key=key,
@@ -140,6 +169,12 @@ class JwtTokenVerifier:
             options={"require": ["exp", "iss", "aud"]},
             leeway=LEEWAY_SECONDS,
         )
+
+    def _signature_refetch_due(self, kid: Any) -> bool:
+        """Whether a failed signature may trigger one refetch: known kid, rate-limited."""
+        if not isinstance(kid, str) or kid not in self._cache.keys:
+            return False
+        return self._now() - self._last_signature_refetch >= SIGNATURE_REFETCH_SECONDS
 
     def _key_for(self, kid: str | None, algorithm: str) -> Any:
         key = self._cached_key(kid)

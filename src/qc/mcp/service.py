@@ -19,6 +19,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from qc import TOOL_VERSION
 from qc.application.runtime import Runtime
+from qc.domain.enums import JobStatus
 from qc.domain.errors import (
     AuthError,
     BudgetExceededError,
@@ -324,14 +325,26 @@ class QCService:
 
         args = GetProfileInput.model_validate(raw)
         engine = self._engine()
-        engine.require(
-            Operation.PROFILE_DISCLOSE,
-            DecisionContext(actor="mcp", transport=self.transport),
-        )
+        # Resolve the artifact first so the disclosure check can name *its* dataset: `full` asks a
+        # dataset-level question, and a context with no source could only answer "no source
+        # specified" however the policy was written.
         path = self.rt.state.find_profile_index(args.profile_id) or find_profile(
             self.rt.paths.profiles, args.profile_id
         )
         artifact = load_profile(path)
+        # The policy keys sources by *name*; the artifact stores the id. Resolve it, and if the
+        # source is no longer registered pass the id so the denial says "unlisted" rather than
+        # "no source specified".
+        owner = self.rt.sources.get_by_id(artifact.source_id)
+        engine.require(
+            Operation.PROFILE_DISCLOSE,
+            DecisionContext(
+                actor="mcp",
+                source=owner.name if owner else artifact.source_id,
+                dataset=artifact.dataset.qualified_name,
+                transport=self.transport,
+            ),
+        )
         disclosure = engine.policy.defaults.get("profile_disclosure", "aggregate_only")
 
         columns: list[dict[str, Any]] = []
@@ -517,7 +530,12 @@ class QCService:
                 "status": job.status.value,
                 "progress": job.progress,
                 "message": job.message,
-                "cancellable": job.cancellable,
+                # A *state*, not a kind capability: a finished job is not cancellable, so a client
+                # stops offering a cancel that would only report "already finished". `cancel_job`
+                # keeps its own guard on the stored capability for a job kind that never allows
+                # cancellation at all.
+                "cancellable": job.cancellable
+                and job.status in (JobStatus.PENDING, JobStatus.RUNNING),
                 "created_at": job.created_at.isoformat(),
                 "updated_at": job.updated_at.isoformat(),
             },
