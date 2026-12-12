@@ -137,8 +137,12 @@ export QC_OIDC_TOKEN=$(curl -s -X POST "$QC_OIDC_ISSUER/protocol/openid-connect/
 uv run pytest tests/integration/test_oidc_live.py   # skipped unless those are set
 ```
 
-Note on revocation: a rotated key stays trusted until the JWKS cache expires, because a
-cached key is not a revoked key. Shorten `cache_seconds` if immediate revocation matters.
+Note on revocation: a **removed** key stays trusted until the JWKS cache expires, because a
+cached key is not a revoked key; `exp` bounds how long a token signed by it is useful. A key
+**replaced under the same `kid`** is picked up sooner: a signature failure against a key the
+verifier already holds for that kid triggers one refetch and a retry (rate-limited to one per
+30 s, so a hostile token cannot force a fetch per request). Shorten `cache_seconds` if removal
+must take effect faster.
 
 Adding a JWT verify dependency is the cost; it is isolated to the server
 module. `StaticTokenVerifier` stays for local and single-operator setups —

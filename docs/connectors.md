@@ -220,6 +220,15 @@ naming the driver version + SHA-256, the Java runtime, the auth mode(s)
 exercised, and the dialect probe results — enough that a later reader can
 tell whether the gate was actually verified or merely asserted.
 
+**Decision (2026-12-13, issue #21): scoped out of `1.0.0`, connector stays
+best-effort.** It is not run because it needs a real MaxCompute project, and
+the acceptance clause allows the alternative: the gate is formally scoped
+out with the risk stated above rather than silently claimed as passed. The
+sidecar therefore stays disabled by default, the placeholders in
+`driver-lock.json` stay placeholders, and a release does not claim
+"MaxCompute verified". Reopen by running the steps above with a throwaway,
+read-only project; that is the only thing that changes this paragraph.
+
 ## Google Sheets
 
 Permissions: the `spreadsheets.readonly` scope only; the spreadsheet

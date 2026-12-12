@@ -1,0 +1,38 @@
+name: Bug report
+description: Something behaved differently from what the documentation says.
+labels: ["bug", "needs confirmation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The triage windows are in [CONTRIBUTING.md](../../CONTRIBUTING.md):
+        a first label within 2 business days, and a `P0` acknowledged within 1.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command or tool call, and the output you got.
+      placeholder: |
+        $ qc sanitize run --policy strict ...
+        {"error": "..."}
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Quote the documentation line if it contradicts the behaviour.
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Impact
+      description: How this affects you. It is what a `P0`/`P1` is assigned from on the first read.
+      options:
+        - Core flow broken, no workaround (P0)
+        - Broken, with a workaround (P1)
+        - Annoying, not blocking (P2)
+        - Cosmetic or a question (P3)
+    validations:
+      required: true
