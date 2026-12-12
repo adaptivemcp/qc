@@ -63,16 +63,22 @@ def _coerce(value: str) -> Any:
         return True
     if value.lower() == "false":
         return False
+    # A number only when its own spelling round-trips: `int("007")` is 7 and `float("1.50")` is
+    # 1.5, so a zip code lost its leading zeros and a price its scale the moment the file was
+    # profiled — and the sanitized export then wrote the number. The database reader already uses
+    # this rule; the source reader did not.
     if re.fullmatch(r"[+-]?\d+", value):
         try:
-            return int(value)
+            integer = int(value)
         except ValueError:
             return value
+        return integer if str(integer) == value else value
     if re.fullmatch(r"[+-]?\d*\.\d+", value):
         try:
-            return float(value)
+            decimal = float(value)
         except ValueError:
             return value
+        return decimal if str(decimal) == value else value
     return value
 
 

@@ -257,6 +257,25 @@ class TestConnectorErrors:
         with pytest.raises(SourceError):
             await connector.get_schema(source_config(), dataset("/etc/passwd"))
 
+    async def test_a_number_is_only_a_number_when_its_spelling_round_trips(
+        self, tmp_path: Path
+    ) -> None:
+        # `int("007")` is 7 and `float("1.50")` is 1.5: profiling the file rewrote a zip code and a
+        # price before any policy saw them, and the sanitized export then wrote the number.
+        from qc.connectors.base import SampleRequest
+
+        (tmp_path / "codes.csv").write_text(
+            "zip,price,ratio,signed,count,neg\n007,1.50,0.5,+7,42,-0\n", encoding="utf-8"
+        )
+        connector = FixtureConnector(tmp_path)
+        request = SampleRequest(dataset=dataset("codes.csv"), limit=10)
+
+        rows = [row.values async for row in connector.sample_rows(source_config(), request)]
+
+        assert rows == [
+            {"zip": "007", "price": "1.50", "ratio": 0.5, "signed": "+7", "count": 42, "neg": "-0"}
+        ]
+
     async def test_a_utf8_bom_is_not_part_of_the_first_column_name(self, tmp_path: Path) -> None:
         # A BOM is a signature, not data: it made the first column `\ufeffid`, so the `id` policy
         # never matched and the column was nulled as unreviewed.
