@@ -110,6 +110,57 @@ def test_a_tight_unique_integer_range_fills_every_row(tmp_path: Path) -> None:
     assert set(ids) == set(range(1, 101))
 
 
+def test_a_decimal_range_is_not_an_integer_pool() -> None:
+    # `_unique_pool` truncated any numeric range to integers, so a unique amount column observed as
+    # [0.50, 2.50] generated 0, 1, 2 — one value below the minimum and none of the column's type —
+    # and the feasibility check refused a 4-row plan because "[0.50, 2.50] holds only 3". A
+    # decimal range is continuous; rejection sampling gives distinct values without inventing any.
+    import random
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from qc.application.generation import _check_unique_feasibility, _ensure_unique
+
+    profile = SimpleNamespace(
+        name="amount",
+        logical_type=LogicalType.DECIMAL,
+        numeric=SimpleNamespace(minimum="0.50", maximum="2.50", scale=2),
+    )
+    plan = SimpleNamespace(strategy="numeric_distribution", profile=profile, column_profile=profile)
+    context = SimpleNamespace(rng=random.Random(7), unique_pools={})
+    seen: set[str] = set()
+
+    values = [
+        _ensure_unique(Decimal(value), "amount", seen, plan, context)
+        for value in ("0.70", "0.80", "0.90")
+    ]
+    assert values == [Decimal("0.70"), Decimal("0.80"), Decimal("0.90")]
+
+    # Four distinct decimals fit a [0.50, 2.50] range; the integer-space arithmetic must not say
+    # otherwise.
+    _check_unique_feasibility({"amount": plan}, {"amount"}, 4)
+
+    # An integer column's pool still applies: [1, 3] cannot hold four distinct values.
+    integer_profile = SimpleNamespace(
+        name="id",
+        logical_type=LogicalType.INTEGER,
+        numeric=SimpleNamespace(minimum="1", maximum="3", scale=None),
+    )
+    integer_plan = SimpleNamespace(
+        strategy="numeric_distribution",
+        profile=integer_profile,
+        column_profile=integer_profile,
+    )
+    from qc.domain.errors import GenerationError
+
+    try:
+        _check_unique_feasibility({"id": integer_plan}, {"id"}, 4)
+    except GenerationError as error:
+        assert "holds only 3" in str(error)
+    else:  # pragma: no cover - the guard this test pins
+        raise AssertionError("an integer range of 3 values accepted 4 unique rows")
+
+
 def test_the_same_seed_produces_the_same_rows(tmp_path: Path) -> None:
     rt, profile_id = project_with_id_column(tmp_path, values=20)
     plan = create_plan(rt, profile_ref=profile_id, rows=20, seed=3)

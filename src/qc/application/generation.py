@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from qc.artifacts.profiles import find_profile, load_profile
 from qc.artifacts.versions import check_supported
 from qc.domain.cancellation import CancellationToken
-from qc.domain.enums import OperationKind
+from qc.domain.enums import LogicalType, OperationKind
 from qc.domain.errors import GenerationError, NotFoundError, ValidationError
 from qc.domain.models import (
     SCHEMA_VERSION_PLAN,
@@ -129,6 +129,12 @@ def _unique_pool(
     col = strat_plan.column_profile
     if col is None or col.numeric is None:
         return None
+    # Only an integer column has a pool of values: truncating a decimal range to integers invented
+    # values the source never had (a [0.50, 2.50] amount column generated 0, 1, 2 — one below the
+    # observed minimum) and made the column's type drift. Decimal and float columns use rejection
+    # sampling, where distinct values are cheap.
+    if col.logical_type != LogicalType.INTEGER:
+        return None
     if col.numeric.minimum is None or col.numeric.maximum is None:
         return None
     try:
@@ -201,6 +207,10 @@ def _check_unique_feasibility(resolved: dict[str, Any], unique_cols: set[str], r
         if col is None or col.numeric is None:
             continue
         if plan.strategy != "numeric_distribution":
+            continue
+        # A decimal or float range is continuous: `hi - lo + 1` is not its number of values, so the
+        # arithmetic below would refuse a feasible plan (“[0.50, 2.50] holds only 3”).
+        if col.logical_type != LogicalType.INTEGER:
             continue
         if col.numeric.minimum is None or col.numeric.maximum is None:
             continue
