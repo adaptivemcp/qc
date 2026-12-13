@@ -1135,7 +1135,7 @@ wheels = [
 
 [[package]]
 name = "querycleaner"
-version = "0.2.42"
+version = "0.2.43"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
