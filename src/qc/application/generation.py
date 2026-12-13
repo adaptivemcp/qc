@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import time
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -111,6 +112,22 @@ def plan_path(rt: Runtime, plan: GenerationPlan) -> Path:
     return rt.paths.reports / f"{plan.plan_id}.plan.json"
 
 
+def _int_bound(value: str | None) -> int | None:
+    """An integer bound parsed exactly from its stored string.
+
+    ``int(float("9007199254740993"))`` is 9007199254740992: past 2**53 a float cannot tell
+    consecutive integers apart, so an integer pool built that way dropped the top of the observed
+    range and invented a value below its minimum. The profile stores the bound as a string for
+    exactly this reason (see the Decimal note in the numeric strategy); parse it as one.
+    """
+    if value is None:
+        return None
+    try:
+        return int(Decimal(value))
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return None
+
+
 def _unique_pool(
     column: str, strat_plan: StrategyPlan, context: GenerationContext
 ) -> list[Any] | None:
@@ -135,12 +152,9 @@ def _unique_pool(
     # sampling, where distinct values are cheap.
     if col.logical_type != LogicalType.INTEGER:
         return None
-    if col.numeric.minimum is None or col.numeric.maximum is None:
-        return None
-    try:
-        lo = int(float(col.numeric.minimum))
-        hi = int(float(col.numeric.maximum))
-    except (TypeError, ValueError):
+    lo = _int_bound(col.numeric.minimum)
+    hi = _int_bound(col.numeric.maximum)
+    if lo is None or hi is None:
         return None
     # Large ranges do not need a pool: rejection sampling collides rarely there, and a
     # million-element list per column would cost more than it saves.
@@ -214,10 +228,9 @@ def _check_unique_feasibility(resolved: dict[str, Any], unique_cols: set[str], r
             continue
         if col.numeric.minimum is None or col.numeric.maximum is None:
             continue
-        try:
-            lo = int(float(col.numeric.minimum))
-            hi = int(float(col.numeric.maximum))
-        except (TypeError, ValueError):
+        lo = _int_bound(col.numeric.minimum)
+        hi = _int_bound(col.numeric.maximum)
+        if lo is None or hi is None:
             continue
         space = hi - lo + 1
         if space < rows:

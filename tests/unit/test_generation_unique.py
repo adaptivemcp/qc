@@ -161,6 +161,49 @@ def test_a_decimal_range_is_not_an_integer_pool() -> None:
         raise AssertionError("an integer range of 3 values accepted 4 unique rows")
 
 
+def test_a_big_integer_range_keeps_its_observed_bounds() -> None:
+    # 2**53 + 1 is not representable as a float: `int(float("9007199254740993"))` is 2**53, so the
+    # pool invented a value below the observed minimum and omitted the maximum. The bounds are
+    # stored as strings and must be parsed exactly.
+    import random
+    from types import SimpleNamespace
+
+    from qc.application.generation import _check_unique_feasibility, _ensure_unique
+    from qc.domain.enums import LogicalType
+    from qc.domain.errors import GenerationError
+
+    minimum, maximum = "9007199254740993", "9007199254740997"
+    values = list(range(int(minimum), int(maximum) + 1))
+    profile = SimpleNamespace(
+        name="id",
+        logical_type=LogicalType.INTEGER,
+        numeric=SimpleNamespace(minimum=minimum, maximum=maximum, scale=None),
+    )
+    plan = SimpleNamespace(strategy="numeric_distribution", profile=profile, column_profile=profile)
+    context = SimpleNamespace(rng=random.Random(1), unique_pools={})
+    seen: set[str] = set()
+
+    generated = [_ensure_unique(0, "id", seen, plan, context) for _ in values]
+
+    assert sorted(generated) == values
+
+    # A 3-value range cannot hold 4 rows; float rounding made it look like 5.
+    tight = SimpleNamespace(
+        name="id",
+        logical_type=LogicalType.INTEGER,
+        numeric=SimpleNamespace(minimum=minimum, maximum="9007199254740995", scale=None),
+    )
+    tight_plan = SimpleNamespace(
+        strategy="numeric_distribution", profile=tight, column_profile=tight
+    )
+    try:
+        _check_unique_feasibility({"id": tight_plan}, {"id"}, 4)
+    except GenerationError as error:
+        assert "holds only 3" in str(error)
+    else:  # pragma: no cover - the guard this test pins
+        raise AssertionError("a 3-value big-integer range accepted 4 unique rows")
+
+
 def test_the_same_seed_produces_the_same_rows(tmp_path: Path) -> None:
     rt, profile_id = project_with_id_column(tmp_path, values=20)
     plan = create_plan(rt, profile_ref=profile_id, rows=20, seed=3)

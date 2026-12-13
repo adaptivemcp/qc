@@ -53,6 +53,9 @@ enough on a tight range — **hard constraints are never silently weakened**
   row with "holds only N" rather than exhausting retries. A decimal range is
   continuous, so that arithmetic never applies to it, and its pool is never
   used — a truncated integer pool would emit values the source never had.
+- the pool's bounds come from the profile's stored strings, not through a
+  float: `int(float("9007199254740993"))` is 2**53, which invented a value
+  below the observed minimum and made a 3-value range look like it held 5.
 
 ## Reproducibility
 
