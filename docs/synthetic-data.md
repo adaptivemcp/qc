@@ -27,7 +27,11 @@ be satisfied; `--strict` also fails on soft distribution misses.
 1. **Explicit user strategy** (`--strategy` overrides in the plan)
 2. **Declared schema constraints** (uniqueness, keys)
 3. **Strongly inferred format generators** — email (`@example.invalid`),
-   UUID, shape-preserving identifiers
+   UUID, shape-preserving identifiers. An identifier keeps the *dominant*
+   observed shape (the one with the highest coverage), with its digit runs
+   replaced by random digits of the same length; a rare longer shape does not
+   win. Patterns are normalized to lower case at profile time, so the shape's
+   letters are reproduced in that normalized case.
 4. **Semantic Faker providers** — names, addresses (locale from plan;
    inferred only when confidence is sufficient)
 5. **Learned categorical/distribution samplers** — observed frequencies,

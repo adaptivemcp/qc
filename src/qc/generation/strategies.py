@@ -332,10 +332,14 @@ class FormatGenerator(_BaseStrategy):
             return f"{context.rng.randint(10000, 99999)}"
         if lt == LogicalType.COUNTRY_CODE:
             return context.faker.country_code()
-        # identifier: preserve shape from observed patterns
-        patterns = [p.regex for p in col.format_patterns if p.regex]
+        # identifier: preserve the *dominant* observed shape. Picking the longest gave every
+        # row a rare outlier's length — a column observed 90% as `AB-1234` generated `AB-123456`
+        # throughout. The profile carries each shape's coverage, so it decides; ties keep the
+        # first (the list is ordered by frequency). The skeleton is lower-cased at profile time
+        # (a pinned, documented choice), so the letters are reproduced in their normalized case.
+        patterns = [p for p in col.format_patterns if p.regex]
         if patterns:
-            shape = max(patterns, key=lambda p: len(p))
+            shape = max(patterns, key=lambda p: p.coverage).regex
             return _fill_shape(shape, context)
         return f"ID{context.rng.randint(100000, 999999)}"
 
