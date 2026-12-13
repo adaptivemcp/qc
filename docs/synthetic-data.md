@@ -39,8 +39,20 @@ be satisfied; `--strict` also fails on soft distribution misses.
 
 Every strategy implements `can_generate / plan / generate`. A unique
 column never selects the bounded categorical pool (it cannot satisfy
-uniqueness); uniqueness is enforced with bounded retries and then a
-hard failure — **hard constraints are never silently weakened** (SPEC 9.6).
+uniqueness). Uniqueness itself is enforced two ways, because retrying is not
+enough on a tight range — **hard constraints are never silently weakened**
+(SPEC 9.6):
+
+- an **integer** column whose observed range holds at most a million values
+  draws from a shuffled pool built from that range, without replacement, so a
+  100-row plan inside `[1, 100]` fills every slot and is reproducible from the
+  seed;
+- any other column (text, decimal, float, a wider range) retries the strategy
+  up to 100 times and then fails with the column and strategy named;
+- an integer range too small for the requested rows fails **before** the first
+  row with "holds only N" rather than exhausting retries. A decimal range is
+  continuous, so that arithmetic never applies to it, and its pool is never
+  used — a truncated integer pool would emit values the source never had.
 
 ## Reproducibility
 
@@ -48,19 +60,19 @@ Same profile + same seed + same versions ⇒ byte-identical output
 (`--seed`/plan `seed`, `Faker.seed`, and `random.Random(seed)` are all
 derived from the plan). The generation report records `seed`,
 `strategy_version`, and `tool_version`. Source-dependent variation can
-still occur if the *profile itself* changes between runs.
+still occur if the _profile itself_ changes between runs.
 
 ## Fidelity validation (SPEC 9.5)
 
 Metrics distinguish **hard constraints** from **soft tolerances**:
 
-| Metric | Kind | Default tolerance |
-|---|---|---|
-| `type_validity` | hard | ≥0.95 of values type-correct |
-| `uniqueness` | hard, key-like columns only, when the profile says exact-unique | ≥0.99 |
-| `null_rate` drift | soft | ±0.05 |
-| numeric `range` out-of-bounds rate | soft | ≤0.10 |
-| `categorical_tvd` (total variation over the union of observed and generated categories) | soft | ≤0.15 |
+| Metric                                                                                  | Kind                                                            | Default tolerance            |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------- |
+| `type_validity`                                                                         | hard                                                            | ≥0.95 of values type-correct |
+| `uniqueness`                                                                            | hard, key-like columns only, when the profile says exact-unique | ≥0.99                        |
+| `null_rate` drift                                                                       | soft                                                            | ±0.05                        |
+| numeric `range` out-of-bounds rate                                                      | soft                                                            | ≤0.10                        |
+| `categorical_tvd` (total variation over the union of observed and generated categories) | soft                                                            | ≤0.15                        |
 
 There is no referential-integrity or length-distance metric: generation is per dataset, and a
 single dataset's rows cannot establish a relationship. The `type_validity` tolerance is the
@@ -78,7 +90,7 @@ false rates are tracked separately in the profile (`FalsyStats`). The
 categorical comparison treats every falsy group as one `__falsy__` bucket:
 the profile keeps them as keyed digests with no display, and the generator
 emits `null` for all of them, so a finer distinction could neither be
-compared nor produced. A *string* that merely looks nullish (`"null"`) is a
+compared nor produced. A _string_ that merely looks nullish (`"null"`) is a
 real category and stays distinct.
 
 ## Privacy controls
@@ -87,13 +99,13 @@ real category and stays distinct.
   time and never reach the generator: generated values come only from the
   surviving categories. The fidelity metric compares the union of observed and
   generated categories, so a category that appears only on one side counts as a
-  mismatch — the tail is *measured*, not emitted.
+  mismatch — the tail is _measured_, not emitted.
 - Whole source rows are never used as generation shortcuts.
 - Free text defaults to redaction (`[synthetic free text]`); values are
   never sent to an LLM.
 - Emails use the reserved `example.invalid` domain; phone-like values
-  use fictional `555` ranges and are reported as *not guaranteed
-  unassigned*.
+  use fictional `555` ranges and are reported as _not guaranteed
+  unassigned_.
 - Identifiers are format-compatible but **not** the original values;
   tokenization (if used) is keyed HMAC, never a plain hash.
 - Optional privacy review: flag near-duplicates and rare combinations
