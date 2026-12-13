@@ -92,9 +92,10 @@ validated within tolerance. Empty-string, whitespace-only, zero, and
 false rates are tracked separately in the profile (`FalsyStats`). The
 categorical comparison treats every falsy group as one `__falsy__` bucket:
 the profile keeps them as keyed digests with no display, and the generator
-emits `null` for all of them, so a finer distinction could neither be
-compared nor produced. A _string_ that merely looks nullish (`"null"`) is a
-real category and stays distinct.
+does **not** sample them as categories — nulls come from the null-rate path,
+so a 20%-null column stays at 20% instead of adding the bucket's weight on
+top (which generated ~35%). A _string_ that merely looks nullish (`"null"`)
+is a real category and stays distinct.
 
 ## Privacy controls
 

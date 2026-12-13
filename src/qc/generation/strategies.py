@@ -98,13 +98,15 @@ class CategoricalSampler(_BaseStrategy):
         )
 
     def plan(self, column: ColumnProfile, context: GenerationContext) -> StrategyPlan:
-        # Falsy groups (NULL/false) have no displayable source value:
-        # they sample as None rather than leaking a digest. Real category
-        # values sample by observed frequency.
+        # A falsy group (NULL, or a JSON false) has no displayable value and is skipped here:
+        # nulls belong to the null-rate path, which reproduces the observed null rate for every
+        # non-unique column. The sampler used to map the group to `None` as well, so a 20%-null
+        # column got that 20% *plus* the remaining rows' category weight — ~35% nulls.
         weights: list[tuple[Any, float]] = []
         for c in column.top_categories:
-            value: Any = None if c.display is None else c.display
-            weights.append((value, c.count))
+            if c.display is None:
+                continue
+            weights.append((c.display, c.count))
         total = sum(w for _, w in weights) or 1
         normalized = [(v, w / total) for v, w in weights]
         return StrategyPlan(
